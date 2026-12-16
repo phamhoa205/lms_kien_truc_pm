@@ -1,0 +1,121 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: unilms-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-unilms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-unilms_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-unilms_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres/init-schemas.sql:/docker-entrypoint-initdb.d/01-init-schemas.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-unilms} -d ${POSTGRES_DB:-unilms_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: unilms-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --requirepass ${REDIS_PASSWORD:-unilms_redis_secret}
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-unilms_redis_secret}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: unilms-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-unilms}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-unilms_rabbit_secret}
+      RABBITMQ_DEFAULT_VHOST: unilms
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  minio:
+    image: chrislusf/seaweedfs:latest
+    container_name: unilms-s3
+    restart: unless-stopped
+    command: >
+      server
+      -dir=/data
+      -filer
+      -s3
+      -s3.port=9000
+      -s3.config=/etc/seaweedfs/s3.json
+      -s3.allowEmptyFolder=true
+    ports:
+      - "9000:9000"
+      - "8888:8888"
+    volumes:
+      - s3_data:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  api-monolith:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: unilms-api-monolith
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://unilms:unilms_secret@postgres:5432/unilms_db
+      REDIS_URL: redis://:unilms_redis_secret@redis:6379/0
+      EVENT_BUS_DRIVER: rabbitmq
+      RABBITMQ_URL: amqp://unilms:unilms_rabbit_secret@rabbitmq:5672/unilms
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: unilms_minio
+      MINIO_SECRET_KEY: unilms_minio_secret
+      MINIO_BUCKET: unilms-files
+    ports:
+      - "3000:3000"
+
+volumes:
+  pg_data:
+  redis_data:
+  rabbitmq_data:
+  s3_data:

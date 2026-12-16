@@ -1,0 +1,98 @@
+{
+  "rabbit_version": "3.13.0",
+  "vhosts": [
+    { "name": "unilms" }
+  ],
+  "users": [
+    {
+      "name": "unilms",
+      "password": "unilms_rabbit_secret",
+      "tags": ["administrator"]
+    }
+  ],
+  "permissions": [
+    {
+      "user": "unilms",
+      "vhost": "unilms",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "unilms.events",
+      "vhost": "unilms",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "unilms.dlx",
+      "vhost": "unilms",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "unilms.events.persistent",
+      "vhost": "unilms",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "unilms.dlx",
+        "x-dead-letter-routing-key": "dead.letter"
+      }
+    },
+    {
+      "name": "unilms.notifications.queue",
+      "vhost": "unilms",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "unilms.dlx",
+        "x-dead-letter-routing-key": "dead.notifications"
+      }
+    },
+    {
+      "name": "unilms.dlq",
+      "vhost": "unilms",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "unilms.events",
+      "vhost": "unilms",
+      "destination": "unilms.events.persistent",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "arguments": {}
+    },
+    {
+      "source": "unilms.events",
+      "vhost": "unilms",
+      "destination": "unilms.notifications.queue",
+      "destination_type": "queue",
+      "routing_key": "*.notification.*",
+      "arguments": {}
+    },
+    {
+      "source": "unilms.dlx",
+      "vhost": "unilms",
+      "destination": "unilms.dlq",
+      "destination_type": "queue",
+      "routing_key": "#",
+      "arguments": {}
+    }
+  ]
+}

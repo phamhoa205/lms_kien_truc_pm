@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-quiz-service/
+.env
+*.log
+*.tsbuildinfo
+coverage/
+.DS_Store
+.vscode/

@@ -1,0 +1,20 @@
+{
+  "identities": [
+    {
+      "name": "unilms",
+      "credentials": [
+        {
+          "accessKey": "unilms_minio",
+          "secretKey": "unilms_minio_secret"
+        }
+      ],
+      "actions": [
+        "Admin",
+        "Read",
+        "List",
+        "Tagging",
+        "Write"
+      ]
+    }
+  ]
+}

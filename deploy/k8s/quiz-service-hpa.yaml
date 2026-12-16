@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unilms-quiz-service
+  namespace: unilms-prod
+  labels:
+    app: unilms-quiz-service
+    phase: phase-2-microservice
+spec:
+  replicas: 10
+  selector:
+    matchLabels:
+      app: unilms-quiz-service
+  template:
+    metadata:
+      labels:
+        app: unilms-quiz-service
+    spec:
+      containers:
+        - name: quiz-service
+          image: ghcr.io/ictu/unilms-quiz-service:2.0.0
+          ports:
+            - containerPort: 3002
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: QUIZ_SERVICE_PORT
+              value: "3002"
+            - name: EVENT_BUS_DRIVER
+              value: "rabbitmq"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: unilms-secrets
+                  key: quiz-database-url
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: unilms-secrets
+                  key: redis-url
+            - name: RABBITMQ_URL
+              valueFrom:
+                secretKeyRef:
+                  name: unilms-secrets
+                  key: rabbitmq-url
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unilms-quiz-service
+  namespace: unilms-prod
+spec:
+  selector:
+    app: unilms-quiz-service
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 3002
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: unilms-quiz-service-hpa
+  namespace: unilms-prod
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: unilms-quiz-service
+  minReplicas: 10
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 75
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 4
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
