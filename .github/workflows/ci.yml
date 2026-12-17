@@ -1,0 +1,37 @@
+name: UniLMS CI Quality Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Architecture, Unit Coverage & Builds
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify Modular Monolith boundaries (dependency-cruiser)
+        run: npm run test:arch
+
+      - name: Run Unit Tests & Coverage (>= 75% Domain/Application)
+        run: npm run test:unit -- --coverage
+
+      - name: Build API Monolith & Web Client
+        run: npm run build
+
+      - name: Verify Phase 2 standalone Quiz Service build
+        run: npm run build:quiz-service

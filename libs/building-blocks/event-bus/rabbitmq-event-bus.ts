@@ -8,7 +8,7 @@ import { EventHandler, IEventBus } from './event-bus.interface';
 export class RabbitMqEventBus implements IEventBus, OnModuleDestroy {
   private readonly logger = new Logger(RabbitMqEventBus.name);
   private connection: amqp.ChannelModel | null = null;
-  private channel: amqp.Channel | null = null;
+  private channel: amqp.ConfirmChannel | null = null;
   private readonly exchange = 'unilms.events';
   private readonly dlxExchange = 'unilms.dlx';
   private readonly breaker = new CircuitBreaker('RabbitMqEventBus');
@@ -16,11 +16,13 @@ export class RabbitMqEventBus implements IEventBus, OnModuleDestroy {
 
   constructor(private readonly amqpUrl: string) {}
 
-  private async ensureChannel(): Promise<amqp.Channel> {
+  private async ensureChannel(): Promise<amqp.ConfirmChannel> {
     if (this.channel) return this.channel;
 
     this.connection = await amqp.connect(this.amqpUrl);
-    const ch = await this.connection.createChannel();
+    const ch = await this.connection.createConfirmChannel();
+    // Backpressure: limit unacknowledged messages per consumer worker
+    await ch.prefetch(20);
     await ch.assertExchange(this.exchange, 'topic', { durable: true });
     await ch.assertExchange(this.dlxExchange, 'topic', { durable: true });
     this.channel = ch;
@@ -34,11 +36,22 @@ export class RabbitMqEventBus implements IEventBus, OnModuleDestroy {
       this.retry.execute(async () => {
         const ch = await this.ensureChannel();
         const buffer = Buffer.from(JSON.stringify(event));
-        ch.publish(this.exchange, event.eventName, buffer, {
-          persistent: true,
-          contentType: 'application/json',
-          messageId: event.eventId,
-          timestamp: Date.now(),
+        await new Promise<void>((resolve, reject) => {
+          ch.publish(
+            this.exchange,
+            event.eventName,
+            buffer,
+            {
+              persistent: true,
+              contentType: 'application/json',
+              messageId: event.eventId,
+              timestamp: Date.now(),
+            },
+            (err) => {
+              if (err) reject(err);
+              else resolve();
+            },
+          );
         });
       }),
     );

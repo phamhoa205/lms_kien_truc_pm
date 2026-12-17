@@ -330,3 +330,39 @@ CREATE TABLE IF NOT EXISTS notification_schema.deadline_reminders (
   status VARCHAR(32) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENT', 'CANCELLED')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- =============================================================================
+-- SECURITY & RELIABILITY HARDENING (NFR-06, NFR-09, RSK-01)
+-- =============================================================================
+ALTER TABLE iam_schema.security_audit_logs ADD COLUMN IF NOT EXISTS user_agent TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_submissions_idempotency_key
+  ON assignment_schema.submissions (idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+
+-- Schema-isolated DB roles (RSK-01: prevent accidental cross-schema SQL JOINs in production)
+-- Default 'unilms' superuser remains intact for local development and seed scripts.
+DO $$
+DECLARE
+  rec RECORD;
+BEGIN
+  FOR rec IN
+    SELECT * FROM (VALUES
+      ('iam_app',          'iam_schema'),
+      ('course_app',       'course_schema'),
+      ('assignment_app',   'assignment_schema'),
+      ('quiz_app',         'quiz_schema'),
+      ('forum_app',        'forum_schema'),
+      ('notification_app', 'notification_schema')
+    ) AS t(role_name, schema_name)
+  LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = rec.role_name) THEN
+      EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L', rec.role_name, rec.role_name || '_secret');
+    END IF;
+    EXECUTE format('REVOKE ALL ON SCHEMA public FROM %I', rec.role_name);
+    EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', rec.schema_name, rec.role_name);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO %I', rec.schema_name, rec.role_name);
+    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', rec.schema_name, rec.role_name);
+  END LOOP;
+END
+$$;

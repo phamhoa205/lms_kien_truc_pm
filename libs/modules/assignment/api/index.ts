@@ -247,17 +247,27 @@ export class AssignmentController {
   @Get('submissions/:id')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Kiểm tra trạng thái bài nộp (RECEIVED -> VERIFIED / QUARANTINED)' })
-  public getSubmission(@Param('id') submissionId: string) {
-    return this.service.getSubmission(submissionId);
+  @ApiOperation({ summary: 'Kiểm tra trạng thái bài nộp (Anti-IDOR: chỉ chủ bài nộp / GV lớp / Admin)' })
+  public getSubmission(
+    @Param('id') submissionId: string,
+    @Req() req: { user: JwtUserPayload; ip?: string; headers?: Record<string, string> },
+  ) {
+    const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] ?? null;
+    return this.service.getSubmission(submissionId, req.user, ip, userAgent);
   }
 
   @Get('assignments/:courseOfferingId/gradebook')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Sổ điểm & Thống kê phổ điểm lớp học phần' })
-  public getGradebook(@Param('courseOfferingId') courseOfferingId: string) {
-    return this.service.getCourseGradebook(courseOfferingId);
+  @ApiOperation({ summary: 'Sổ điểm & Thống kê phổ điểm lớp học phần (Anti-IDOR: SV chỉ thấy điểm của mình)' })
+  public getGradebook(
+    @Param('courseOfferingId') courseOfferingId: string,
+    @Req() req: { user: JwtUserPayload; ip?: string; headers?: Record<string, string> },
+  ) {
+    const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] ?? null;
+    return this.service.getCourseGradebook(courseOfferingId, req.user, ip, userAgent);
   }
 
   @Post('assignments/:courseOfferingId/sync-portal')
@@ -285,7 +295,8 @@ export class AssignmentController {
     @Req() req: { user: JwtUserPayload; ip?: string; headers?: Record<string, string> },
   ) {
     const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
-    return this.service.updateGradeStrict(submissionId, req.user, ip, dto);
+    const userAgent = req.headers?.['user-agent'] ?? null;
+    return this.service.updateGradeStrict(submissionId, req.user, ip, dto, userAgent);
   }
 }
 

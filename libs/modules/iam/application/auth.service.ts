@@ -4,11 +4,13 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { randomInt, randomUUID } from 'crypto';
+import { RedisCacheService } from '@unilms/building-blocks/cache';
 import { EVENT_BUS_TOKEN, IEventBus } from '@unilms/building-blocks/event-bus';
 import {
   AuditLoggerService,
@@ -45,6 +47,8 @@ export class IamAuthService implements IIamUserDirectory {
     private readonly eventBus: IEventBus,
     @Inject(AuditLoggerService)
     private readonly auditLogger: AuditLoggerService,
+    @Optional()
+    private readonly redis?: RedisCacheService,
   ) {}
 
   public async login(email: string, password: string): Promise<AuthTokenResponseDto> {
@@ -78,9 +82,14 @@ export class IamAuthService implements IIamUserDirectory {
     mfaChallengeId: string,
     otpCode: string,
   ): Promise<AuthTokenResponseDto> {
-    const challenge = this.mfaChallenges.get(mfaChallengeId);
+    const cacheKey = `iam:mfa:${mfaChallengeId}`;
+    const challenge =
+      (await this.redis?.getJson<PendingMfaChallenge>(cacheKey)) ??
+      this.mfaChallenges.get(mfaChallengeId);
+
     if (!challenge || Date.now() > challenge.expiresAt) {
       this.mfaChallenges.delete(mfaChallengeId);
+      await this.redis?.delByPrefix(cacheKey);
       throw new UnauthorizedException('MFA challenge expired or invalid.');
     }
 
@@ -89,6 +98,7 @@ export class IamAuthService implements IIamUserDirectory {
     }
 
     this.mfaChallenges.delete(mfaChallengeId);
+    await this.redis?.delByPrefix(cacheKey);
     const user = await this.userRepo.findById(challenge.userId);
     if (!user) {
       throw new NotFoundException('User not found.');
@@ -175,12 +185,14 @@ export class IamAuthService implements IIamUserDirectory {
     if (user.mfaEnabled && user.canUseMfa()) {
       const challengeId = randomUUID();
       const otpCode = String(randomInt(100000, 999999));
-      this.mfaChallenges.set(challengeId, {
+      const challengeRecord: PendingMfaChallenge = {
         challengeId,
         userId: user.id,
         otpCode,
         expiresAt: Date.now() + 5 * 60_000,
-      });
+      };
+      this.mfaChallenges.set(challengeId, challengeRecord);
+      await this.redis?.setJson(`iam:mfa:${challengeId}`, challengeRecord, 300);
 
       return {
         requiresMfa: true,

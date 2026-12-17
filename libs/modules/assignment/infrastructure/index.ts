@@ -59,6 +59,11 @@ export class AssignmentRepository implements OnModuleInit {
       await this.db.query(`ALTER TABLE assignment_schema.submission_records ADD COLUMN IF NOT EXISTS student_code VARCHAR(64)`);
       await this.db.query(`ALTER TABLE assignment_schema.submission_records ADD COLUMN IF NOT EXISTS student_name VARCHAR(255)`);
       await this.db.query(`ALTER TABLE assignment_schema.submission_records ADD COLUMN IF NOT EXISTS student_email VARCHAR(255)`);
+      await this.db.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_submission_records_idempotency
+        ON assignment_schema.submission_records (idempotency_key)
+        WHERE idempotency_key IS NOT NULL
+      `);
     } catch (err) {
       this.logger.warn(`Assignment table ensure failed: ${(err as Error).message}`);
     }

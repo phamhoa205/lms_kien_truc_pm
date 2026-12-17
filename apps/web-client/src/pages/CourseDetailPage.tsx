@@ -413,6 +413,7 @@ export function CourseDetailPage({
           status: string;
           answers: Record<string, any>;
           remainingSeconds: number;
+          lastSavedAt?: string | null;
           questions: ExamQuestion[];
         }>(`/api/quizzes/${attemptId}/resume`, { token }),
         getExamSnapshotLocal(attemptId).catch(() => null),
@@ -423,21 +424,55 @@ export function CourseDetailPage({
         return;
       }
 
-      const mergedAnswers = {
-        ...(localSnap?.answers ?? {}),
-        ...(serverRes.data.answers ?? {}),
-      };
+      const localMs = localSnap?.updatedAt ? new Date(localSnap.updatedAt).getTime() : 0;
+      const serverMs = serverRes.data.lastSavedAt
+        ? new Date(serverRes.data.lastSavedAt).getTime()
+        : 0;
+      const preferLocal = Boolean(localSnap && (serverMs === 0 || localMs >= serverMs));
+
+      const mergedAnswers = preferLocal
+        ? {
+            ...(serverRes.data.answers ?? {}),
+            ...(localSnap?.answers ?? {}),
+          }
+        : {
+            ...(localSnap?.answers ?? {}),
+            ...(serverRes.data.answers ?? {}),
+          };
+
       setActiveAttemptId(serverRes.data.attemptId);
       setExamQuestions(serverRes.data.questions);
       setExamAnswers(mergedAnswers);
       setRemainingSeconds(serverRes.data.remainingSeconds);
+
+      if (preferLocal && Object.keys(mergedAnswers).length > 0) {
+        // Push newer offline local edits back to Redis immediately upon reconnect
+        void apiFetch(`/api/quizzes/${attemptId}/autosave`, {
+          method: 'POST',
+          token,
+          body: { answers: mergedAnswers },
+        }).catch(() => undefined);
+      }
+
       setLastSavedText(
-        `Đã khôi phục phiên thi từ Redis & IndexedDB lúc ${new Date().toLocaleTimeString('vi-VN')}`,
+        `Đã khôi phục phiên thi từ ${preferLocal ? 'IndexedDB (ưu tiên bản mới hơn) & Redis' : 'Redis & IndexedDB'} lúc ${new Date().toLocaleTimeString('vi-VN')}`,
       );
     } catch {
       localStorage.removeItem(`unilms_active_attempt_${course.id}`);
     }
   };
+
+  // Immediate IndexedDB persistence whenever student selects or edits any answer (QAS-3 / NFR-07)
+  useEffect(() => {
+    if (!activeAttemptId) return;
+    void saveExamSnapshotLocal({
+      attemptId: activeAttemptId,
+      quizId: '',
+      courseOfferingId: course.id,
+      answers: examAnswers,
+      updatedAt: new Date().toISOString(),
+    }).catch(() => undefined);
+  }, [activeAttemptId, examAnswers, course.id]);
 
   // Server-synced 1s countdown timer
   useEffect(() => {

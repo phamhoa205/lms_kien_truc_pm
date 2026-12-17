@@ -6,6 +6,7 @@ import { DatabaseModule } from '@unilms/building-blocks/database';
 import { EventBusModule } from '@unilms/building-blocks/event-bus';
 import { SecurityModule } from '@unilms/building-blocks/security';
 import { QuizModule } from '@unilms/quiz/api';
+import { QuizServiceHealthController } from './health.controller';
 
 /**
  * Phase 2 Proof of Evolution (Selective Microservice Extraction):
@@ -24,5 +25,6 @@ import { QuizModule } from '@unilms/quiz/api';
     SecurityModule,
     QuizModule,
   ],
+  controllers: [QuizServiceHealthController],
 })
 export class QuizServiceAppModule {}

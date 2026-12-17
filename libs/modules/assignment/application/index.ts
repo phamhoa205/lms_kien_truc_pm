@@ -337,9 +337,47 @@ export class AssignmentService implements OnModuleInit {
     }
   }
 
-  public getSubmission(submissionId: string): SubmissionEntity {
+  public getSubmission(
+    submissionId: string,
+    user?: JwtUserPayload,
+    ip = '127.0.0.1',
+    userAgent: string | null = null,
+  ): SubmissionEntity {
     const sub = this.repo.findSubmissionById(submissionId);
     if (!sub) throw new NotFoundException(`Submission '${submissionId}' not found.`);
+
+    if (user) {
+      const isAdmin = user.globalRole === Role.ADMIN;
+      const isInstructorOfCourse =
+        user.globalRole === Role.INSTRUCTOR &&
+        (user.scopes ?? []).some(
+          (s) => s.role === Role.INSTRUCTOR && s.courseOfferingId === sub.courseOfferingId,
+        );
+      const isOwner = sub.studentId === user.sub;
+
+      if (!isAdmin && !isInstructorOfCourse && !isOwner) {
+        this.metrics?.incIdorBlocked();
+        void this.auditLogger.record({
+          ip,
+          userId: user.sub,
+          userAgent,
+          endpoint: `/api/submissions/${submissionId}`,
+          method: 'GET',
+          payload: {
+            alertType: 'IDOR_SUBMISSION_READ_ATTEMPT',
+            severity: 'HIGH',
+            actorEmail: user.email,
+            actorRole: user.globalRole,
+            targetCourseOfferingId: sub.courseOfferingId,
+          },
+          status: 403,
+        });
+        throw new ForbiddenException(
+          '[Anti-IDOR] Truy cập bị từ chối: Bạn không có quyền xem bài nộp của sinh viên khác.',
+        );
+      }
+    }
+
     return sub;
   }
 
@@ -457,6 +495,7 @@ export class AssignmentService implements OnModuleInit {
       rubricCriteria?: RubricCriterionDto[];
       feedback?: string;
     },
+    userAgent: string | null = null,
   ): Promise<{
     submissionId: string;
     courseOfferingId: string;
@@ -483,10 +522,12 @@ export class AssignmentService implements OnModuleInit {
       await this.auditLogger.record({
         ip,
         userId: user.sub,
+        userAgent,
         endpoint: `/api/grades/${submissionId}`,
         method: 'PUT',
         payload: {
           alertType: 'IDOR_GRADE_TAMPERING_ATTEMPT',
+          severity: 'CRITICAL',
           actorEmail: user.email,
           actorRole: user.globalRole,
           targetCourseOfferingId: sub.courseOfferingId,
@@ -562,10 +603,57 @@ export class AssignmentService implements OnModuleInit {
     };
   }
 
-  // --- Gradebook & Score Distribution ---
-  public getCourseGradebook(courseOfferingId: string) {
+  // --- Gradebook & Score Distribution (Read-Side Anti-IDOR Protected) ---
+  public getCourseGradebook(
+    courseOfferingId: string,
+    user?: JwtUserPayload,
+    ip = '127.0.0.1',
+    userAgent: string | null = null,
+  ) {
     const assignments = this.repo.listAssignments(courseOfferingId);
-    const submissions = this.repo.listSubmissionsByCourse(courseOfferingId);
+    const allSubmissions = this.repo.listSubmissionsByCourse(courseOfferingId);
+
+    let visibleSubmissions = allSubmissions;
+    if (user) {
+      const isAdmin = user.globalRole === Role.ADMIN;
+      const isInstructorOfCourse =
+        user.globalRole === Role.INSTRUCTOR &&
+        (user.scopes ?? []).some(
+          (s) => s.role === Role.INSTRUCTOR && s.courseOfferingId === courseOfferingId,
+        );
+      const isEnrolledStudent =
+        user.globalRole === Role.STUDENT &&
+        (user.scopes ?? []).some((s) => s.courseOfferingId === courseOfferingId);
+
+      if (!isAdmin && !isInstructorOfCourse && !isEnrolledStudent) {
+        this.metrics?.incIdorBlocked();
+        void this.auditLogger.record({
+          ip,
+          userId: user.sub,
+          userAgent,
+          endpoint: `/api/assignments/${courseOfferingId}/gradebook`,
+          method: 'GET',
+          payload: {
+            alertType: 'IDOR_GRADEBOOK_READ_ATTEMPT',
+            severity: 'HIGH',
+            actorEmail: user.email,
+            actorRole: user.globalRole,
+            targetCourseOfferingId: courseOfferingId,
+          },
+          status: 403,
+        });
+        throw new ForbiddenException(
+          `[Anti-IDOR] Truy cập bị từ chối: Bạn không thuộc lớp học phần '${courseOfferingId}'.`,
+        );
+      }
+
+      // Students only see their own grade entries (never leak other students' scores)
+      if (user.globalRole === Role.STUDENT) {
+        visibleSubmissions = allSubmissions.filter((s) => s.studentId === user.sub);
+      }
+    }
+
+    const submissions = visibleSubmissions;
 
     const distribution = {
       '0-4': 0,

@@ -21,6 +21,9 @@ export class PgAuditLogSink implements IAuditLogSink, OnModuleInit, OnModuleDest
     if (databaseUrl) {
       this.pool = new Pool({ connectionString: databaseUrl, max: 5 });
       this.auditLogger.registerSink(this);
+      void this.pool
+        .query(`ALTER TABLE iam_schema.security_audit_logs ADD COLUMN IF NOT EXISTS user_agent TEXT`)
+        .catch(() => undefined);
     }
   }
 
@@ -28,12 +31,13 @@ export class PgAuditLogSink implements IAuditLogSink, OnModuleInit, OnModuleDest
     if (!this.pool) return;
     await this.pool.query(
       `INSERT INTO iam_schema.security_audit_logs
-        (id, ip, user_id, endpoint, method, payload, status, timestamp)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        (id, ip, user_id, user_agent, endpoint, method, payload, status, timestamp)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         entry.id,
         entry.ip,
         entry.userId,
+        entry.userAgent ?? null,
         entry.endpoint,
         entry.method,
         entry.payload ? JSON.stringify(entry.payload) : null,
@@ -46,7 +50,7 @@ export class PgAuditLogSink implements IAuditLogSink, OnModuleInit, OnModuleDest
   public async listRecent(limit = 50): Promise<ReadonlyArray<SecurityAuditEntry>> {
     if (!this.pool) return [];
     const { rows } = await this.pool.query(
-      `SELECT id, ip, user_id AS "userId", endpoint, method, payload, status, timestamp
+      `SELECT id, ip, user_id AS "userId", user_agent AS "userAgent", endpoint, method, payload, status, timestamp
        FROM iam_schema.security_audit_logs
        ORDER BY timestamp DESC
        LIMIT $1`,

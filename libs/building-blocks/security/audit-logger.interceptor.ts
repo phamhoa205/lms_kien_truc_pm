@@ -24,6 +24,8 @@ export class AuditLoggerInterceptor implements NestInterceptor {
       (req.headers?.['x-forwarded-for'] as string)?.split(',')[0]?.trim() ??
       req.ip ??
       '127.0.0.1';
+    const userAgent: string | null =
+      typeof req.headers?.['user-agent'] === 'string' ? req.headers['user-agent'] : null;
 
     const shouldAudit =
       method !== 'GET' || endpoint.includes('/iam/') || endpoint.includes('/auth/');
@@ -38,6 +40,7 @@ export class AuditLoggerInterceptor implements NestInterceptor {
           void this.auditLogger.record({
             ip,
             userId: req.user?.sub ?? null,
+            userAgent,
             endpoint,
             method,
             payload: (req.body as Record<string, unknown>) ?? null,
@@ -48,6 +51,7 @@ export class AuditLoggerInterceptor implements NestInterceptor {
           void this.auditLogger.record({
             ip,
             userId: req.user?.sub ?? null,
+            userAgent,
             endpoint,
             method,
             payload: (req.body as Record<string, unknown>) ?? null,

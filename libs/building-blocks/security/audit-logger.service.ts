@@ -5,6 +5,7 @@ export interface SecurityAuditEntry {
   readonly id: string;
   readonly ip: string;
   readonly userId: string | null;
+  readonly userAgent?: string | null;
   readonly endpoint: string;
   readonly method: string;
   readonly payload: Record<string, unknown> | null;
@@ -35,6 +36,7 @@ export class AuditLoggerService {
       id: randomUUID(),
       ip: input.ip,
       userId: input.userId,
+      userAgent: input.userAgent ?? null,
       endpoint: input.endpoint,
       method: input.method,
       payload: sanitizedPayload,
