@@ -343,6 +343,42 @@ export class AssignmentService implements OnModuleInit {
     return sub;
   }
 
+  public async getSubmissionViewUrl(
+    submissionId: string,
+    user: JwtUserPayload,
+  ): Promise<{
+    submissionId: string;
+    fileKey: string;
+    fileName: string;
+    url: string;
+    existsOnS3: boolean;
+  }> {
+    const sub = this.repo.findSubmissionById(submissionId);
+    if (!sub) {
+      throw new NotFoundException(`Submission '${submissionId}' not found.`);
+    }
+
+    const canView =
+      user.globalRole === Role.ADMIN ||
+      user.globalRole === Role.INSTRUCTOR ||
+      sub.studentId === user.sub;
+    if (!canView) {
+      throw new ForbiddenException('Không có quyền xem/tải tệp bài nộp này.');
+    }
+
+    const existsOnS3 = await this.s3Storage.objectExists(sub.objectKey);
+    const url = existsOnS3 ? await this.s3Storage.getPresignedGetUrl(sub.objectKey, 300) : '';
+    const fileName = sub.objectKey.split('/').pop() ?? sub.objectKey;
+
+    return {
+      submissionId: sub.id,
+      fileKey: sub.objectKey,
+      fileName,
+      url,
+      existsOnS3,
+    };
+  }
+
   public async getMySubmissionsByCourse(
     studentId: string,
     courseOfferingId: string,

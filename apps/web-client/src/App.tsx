@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useState } from 'react';
 import { Layout, NavItem } from './components/Layout';
 import { ToastContainer, ToastItem } from './components/Toast';
+import { apiFetch } from './lib/api';
 import { LoginPage } from './pages/LoginPage';
 import { CourseOffering, UserProfile } from './types';
 
@@ -81,6 +82,27 @@ export default function App() {
     pushToast('info', 'Đã đăng xuất khỏi hệ thống');
   };
 
+  const handleToggleMfa = async (enabled: boolean) => {
+    if (!token || !user) return;
+    try {
+      await apiFetch('/api/v1/iam/auth/mfa/toggle', {
+        method: 'PATCH',
+        token,
+        body: { enabled },
+      });
+      const updatedUser: UserProfile = { ...user, mfaEnabled: enabled };
+      setUser(updatedUser);
+      sessionStorage.setItem('unilms_user', JSON.stringify(updatedUser));
+      pushToast(
+        'success',
+        enabled ? 'Đã bật xác thực MFA (OTP 6 số)' : 'Đã tắt xác thực MFA',
+        'Áp dụng ngay cho lần đăng nhập tiếp theo.',
+      );
+    } catch (err) {
+      pushToast('error', 'Cập nhật MFA thất bại', (err as Error).message);
+    }
+  };
+
   if (!token || !user) {
     return (
       <>
@@ -117,6 +139,7 @@ export default function App() {
         }}
         testMode={testMode}
         onToggleTestMode={() => setTestMode((v) => !v)}
+        onToggleMfa={handleToggleMfa}
         onLogout={handleLogout}
       >
         <Suspense fallback={<PageLoadingFallback />}>
@@ -138,6 +161,7 @@ export default function App() {
               <CourseDetailPage
                 course={selectedCourse}
                 token={token}
+                userRole={user.globalRole}
                 testMode={testMode}
                 onBack={() => setSelectedCourse(null)}
                 onToast={pushToast}

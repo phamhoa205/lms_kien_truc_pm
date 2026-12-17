@@ -212,18 +212,46 @@ export function StudentDashboard({
               {assignments.length === 0 ? (
                 <div className="p-4 text-xs text-slate-500">Không có bài tập sắp hết hạn.</div>
               ) : (
-                assignments.map((a) => (
-                  <div key={a.id} className="p-3.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1E62B5]">
-                      <CalendarClock className="h-3.5 w-3.5" />
-                      {a.courseOfferingId}
-                    </div>
-                    <div className="mt-1 text-sm font-medium text-slate-900">{a.title}</div>
-                    <div className="mt-1 text-xs text-slate-500">
-                      Hạn nộp: {new Date(a.hardDeadline).toLocaleString('vi-VN')}
-                    </div>
-                  </div>
-                ))
+                assignments.map((a) => {
+                  const nowMs = Date.now();
+                  const softMs = new Date(a.softDeadline).getTime();
+                  const hardMs = new Date(a.hardDeadline).getTime();
+                  const isClosed = nowMs > hardMs;
+                  const isSoonOrLate = !isClosed && softMs - nowMs <= 24 * 3600_000;
+                  const matchedCourse = courses.find((c) => c.id === a.courseOfferingId);
+
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        if (matchedCourse) onSelectCourse(matchedCourse);
+                      }}
+                      className="block w-full p-3.5 text-left transition-colors hover:bg-[#EFF6FF]/40"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1E62B5]">
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          {a.courseOfferingId}
+                        </span>
+                        {isClosed ? (
+                          <span className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+                            Đã đóng
+                          </span>
+                        ) : isSoonOrLate ? (
+                          <span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Sắp hết hạn (&lt; 24h)
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-1 text-sm font-medium text-slate-900">{a.title}</div>
+                      <div className="mt-1 text-xs text-slate-500">
+                        Hạn nộp: {new Date(a.softDeadline).toLocaleString('vi-VN')} · Đóng:{' '}
+                        {new Date(a.hardDeadline).toLocaleString('vi-VN')}
+                      </div>
+                    </button>
+                  );
+                })
               )}
             </div>
           </div>

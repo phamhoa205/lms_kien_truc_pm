@@ -7,6 +7,7 @@ import {
   LogOut,
   Menu,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ export function Layout({
   onSelectNav,
   testMode,
   onToggleTestMode,
+  onToggleMfa,
   onLogout,
   children,
 }: {
@@ -37,12 +39,14 @@ export function Layout({
   onSelectNav: (id: string) => void;
   testMode: boolean;
   onToggleTestMode: () => void;
+  onToggleMfa?: (enabled: boolean) => Promise<void> | void;
   onLogout: () => void;
   children: React.ReactNode;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [togglingMfa, setTogglingMfa] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -105,6 +109,33 @@ export function Layout({
           <div className="mt-1 inline-block rounded bg-[#EFF6FF] px-2 py-0.5 text-[10px] font-semibold text-[#1E62B5]">
             {roleLabel} · {user.studentOrStaffCode}
           </div>
+          {(user.globalRole === 'INSTRUCTOR' || user.globalRole === 'ADMIN') && onToggleMfa && (
+            <button
+              type="button"
+              disabled={togglingMfa}
+              onClick={async () => {
+                setTogglingMfa(true);
+                try {
+                  await onToggleMfa(!user.mfaEnabled);
+                } finally {
+                  setTogglingMfa(false);
+                }
+              }}
+              className={`mt-2 flex w-full items-center justify-between rounded border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                user.mfaEnabled
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                  : 'border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                MFA: {user.mfaEnabled ? 'Đang bật' : 'Đang tắt'}
+              </span>
+              <span className="text-[10px] underline">
+                {togglingMfa ? '...' : user.mfaEnabled ? 'Tắt' : 'Bật'}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 

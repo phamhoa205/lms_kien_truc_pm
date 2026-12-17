@@ -11,6 +11,7 @@ import {
   Pin,
   PlayCircle,
   ThumbsUp,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -44,16 +45,19 @@ type TabId = 'lessons' | 'assignments' | 'quizzes' | 'forum';
 export function CourseDetailPage({
   course,
   token,
+  userRole = 'STUDENT',
   testMode,
   onBack,
   onToast,
 }: {
   course: CourseOffering;
   token: string;
+  userRole?: 'ADMIN' | 'INSTRUCTOR' | 'STUDENT';
   testMode: boolean;
   onBack: () => void;
   onToast: (type: 'success' | 'error' | 'info', title: string, message?: string) => void;
 }) {
+  const canModerateForum = userRole === 'INSTRUCTOR' || userRole === 'ADMIN';
   const [activeTab, setActiveTab] = useState<TabId>('lessons');
 
   // --- Tab 1: Lessons ---
@@ -547,6 +551,34 @@ export function CourseDetailPage({
   const handleUpvote = async (topicId: string) => {
     await apiFetch(`/api/forum/topics/${topicId}/upvote`, { method: 'POST', token });
     await loadForumAndGradebook(tagFilter);
+  };
+
+  const handleTogglePinTopic = async (topicId: string, nextPinned: boolean) => {
+    try {
+      await apiFetch(`/api/forum/topics/${topicId}/pin`, {
+        method: 'PATCH',
+        token,
+        body: { isPinned: nextPinned },
+      });
+      onToast('success', nextPinned ? 'Đã ghim chủ đề lên đầu' : 'Đã bỏ ghim chủ đề');
+      await loadForumAndGradebook(tagFilter);
+    } catch (err) {
+      onToast('error', 'Thao tác ghim thất bại', (err as Error).message);
+    }
+  };
+
+  const handleDeleteTopic = async (topicId: string, title: string) => {
+    if (!window.confirm(`Xác nhận xóa chủ đề thảo luận "${title}"?`)) return;
+    try {
+      await apiFetch(`/api/forum/topics/${topicId}`, {
+        method: 'DELETE',
+        token,
+      });
+      onToast('success', 'Đã xóa chủ đề thảo luận');
+      await loadForumAndGradebook(tagFilter);
+    } catch (err) {
+      onToast('error', 'Xóa chủ đề thất bại', (err as Error).message);
+    }
   };
 
   const formatTimer = (sec: number) => {
@@ -1590,25 +1622,61 @@ export function CourseDetailPage({
               />
             </div>
 
-            {topics.map((t) => (
-              <div key={t.id} className="rounded-lg border border-[#E2E8F0] bg-white p-4 space-y-3">
+            {[...topics]
+              .sort((a, b) => Number(b.isPinned) - Number(a.isPinned))
+              .map((t) => (
+              <div
+                key={t.id}
+                className={`rounded-lg border bg-white p-4 space-y-3 ${
+                  t.isPinned ? 'border-[#1E62B5]/40 bg-[#EFF6FF]/20' : 'border-[#E2E8F0]'
+                }`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-1.5">
-                      {t.isPinned && <Pin className="h-3.5 w-3.5 text-[#1E62B5]" />}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {t.isPinned && (
+                        <span className="inline-flex items-center gap-1 rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1E62B5]">
+                          <Pin className="h-3 w-3" /> Đã ghim
+                        </span>
+                      )}
                       <h4 className="text-sm font-semibold text-slate-900">{t.title}</h4>
                     </div>
                     <div className="mt-0.5 text-xs text-slate-500">
                       {t.authorName} · {new Date(t.createdAt).toLocaleString('vi-VN')}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleUpvote(t.id)}
-                    className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] px-2 py-1 text-xs text-slate-600 hover:border-[#1E62B5] hover:text-[#1E62B5]"
-                  >
-                    <ThumbsUp className="h-3 w-3" /> {t.helpfulVotes}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {canModerateForum && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePinTopic(t.id, !t.isPinned)}
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${
+                            t.isPinned
+                              ? 'border-[#1E62B5] bg-[#EFF6FF] text-[#1E62B5]'
+                              : 'border-[#E2E8F0] text-slate-600 hover:border-[#1E62B5] hover:text-[#1E62B5]'
+                          }`}
+                        >
+                          <Pin className="h-3 w-3" /> {t.isPinned ? 'Bỏ ghim' : 'Ghim'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTopic(t.id, t.title)}
+                          className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
+                          title="Xóa chủ đề"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleUpvote(t.id)}
+                      className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] px-2 py-1 text-xs text-slate-600 hover:border-[#1E62B5] hover:text-[#1E62B5]"
+                    >
+                      <ThumbsUp className="h-3 w-3" /> {t.helpfulVotes}
+                    </button>
+                  </div>
                 </div>
                 <p className="text-sm text-slate-700">{t.body}</p>
                 {t.tags.length > 0 && (

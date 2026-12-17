@@ -98,6 +98,8 @@ export function InstructorDashboard({
   const [deadlineError, setDeadlineError] = useState<string | null>(null);
 
   const [gradeSubId, setGradeSubId] = useState('sub-demo-001');
+  const [gradingMode, setGradingMode] = useState<'RUBRIC' | 'SCALE_10'>('RUBRIC');
+  const [scale10Score, setScale10Score] = useState(8.5);
   const [c1Score, setC1Score] = useState(9);
   const [c2Score, setC2Score] = useState(8.5);
   const [gradeFeedback, setGradeFeedback] = useState('Bài làm đạt yêu cầu kiến trúc.');
@@ -168,12 +170,53 @@ export function InstructorDashboard({
   const handleJumpToGrade = (sub: SubmissionDetail) => {
     setGradeSubId(sub.submissionId);
     if (sub.feedback) setGradeFeedback(sub.feedback);
+    if (sub.score !== null) setScale10Score(sub.score);
+    const parentAssign = courseAssignments.find((a) => a.id === sub.assignmentId);
+    if (parentAssign) {
+      setGradingMode(parentAssign.gradingMode);
+    }
     setTab('grading');
     onToast(
       'info',
       'Đã chọn bài nộp để chấm điểm',
       `${sub.studentName} (${sub.studentCode}) — SubmissionId: ${sub.submissionId.slice(0, 12)}...`,
     );
+  };
+
+  const handleViewSubmissionFile = async (submissionId: string) => {
+    try {
+      const res = await apiFetch<{
+        fileName: string;
+        url: string;
+        existsOnS3: boolean;
+      }>(`/api/submissions/${encodeURIComponent(submissionId)}/view-url`, { token });
+      if (!res.data.existsOnS3 || !res.data.url) {
+        onToast(
+          'info',
+          'Tệp bài nộp mẫu',
+          `Bài nộp "${res.data.fileName}" chưa có tệp vật lý trên SeaweedFS S3.`,
+        );
+        return;
+      }
+      window.open(res.data.url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      onToast('error', 'Không mở được tệp bài nộp', (err as Error).message);
+    }
+  };
+
+  const handleDeleteAssignment = async (assignmentId: string, title: string) => {
+    if (!window.confirm(`Xác nhận xóa bài tập "${title}"?`)) return;
+    try {
+      await apiFetch(`/api/assignments/${encodeURIComponent(assignmentId)}`, {
+        method: 'DELETE',
+        token,
+      });
+      if (expandedAssignmentId === assignmentId) setExpandedAssignmentId(null);
+      onToast('success', 'Đã xóa bài tập', title);
+      await loadCourseData(selectedCourseId);
+    } catch (err) {
+      onToast('error', 'Xóa bài tập thất bại', (err as Error).message);
+    }
   };
 
   useEffect(() => {
@@ -466,19 +509,32 @@ export function InstructorDashboard({
   const handleGradeRubric = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const body =
+        gradingMode === 'SCALE_10'
+          ? {
+              gradingMode: 'SCALE_10',
+              rawScore: Number(scale10Score),
+              feedback: gradeFeedback,
+            }
+          : {
+              gradingMode: 'RUBRIC',
+              rubricCriteria: [
+                { name: 'Kiến trúc & Thiết kế', weight: 0.6, maxPoints: 10, awardedPoints: Number(c1Score) },
+                { name: 'Trình bày & Tài liệu', weight: 0.4, maxPoints: 10, awardedPoints: Number(c2Score) },
+              ],
+              feedback: gradeFeedback,
+            };
+
       const res = await apiFetch<{ score: number }>(`/api/grades/${gradeSubId}`, {
         method: 'PUT',
         token,
-        body: {
-          gradingMode: 'RUBRIC',
-          rubricCriteria: [
-            { name: 'Kiến trúc & Thiết kế', weight: 0.6, maxPoints: 10, awardedPoints: Number(c1Score) },
-            { name: 'Trình bày & Tài liệu', weight: 0.4, maxPoints: 10, awardedPoints: Number(c2Score) },
-          ],
-          feedback: gradeFeedback,
-        },
+        body,
       });
-      onToast('success', 'Chấm điểm Rubric thành công', `Điểm tổng kết: ${res.data.score}/10`);
+      onToast(
+        'success',
+        gradingMode === 'SCALE_10' ? 'Chấm Thang điểm 10 thành công' : 'Chấm điểm Rubric thành công',
+        `Điểm tổng kết: ${res.data.score}/10`,
+      );
       await loadCourseData(selectedCourseId);
     } catch (err) {
       onToast('error', 'Chấm điểm bị từ chối', (err as Error).message);
@@ -1240,18 +1296,28 @@ E. SeaweedFS S3
                             <strong className="text-slate-700">{new Date(a.hardDeadline).toLocaleString('vi-VN')}</strong> · {a.gradingMode} ({a.weightPercent}%)
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleAssignmentSubmissions(a.id)}
-                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                            isExpanded
-                              ? 'border-[#1E62B5] bg-[#1E62B5] text-white'
-                              : 'border-[#1E62B5] bg-[#EFF6FF] text-[#1E62B5] hover:bg-[#1E62B5] hover:text-white'
-                          }`}
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          {isExpanded ? `Ẩn bài nộp (${subs.length})` : `Xem bài nộp (${subs.length})`}
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAssignmentSubmissions(a.id)}
+                            className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                              isExpanded
+                                ? 'border-[#1E62B5] bg-[#1E62B5] text-white'
+                                : 'border-[#1E62B5] bg-[#EFF6FF] text-[#1E62B5] hover:bg-[#1E62B5] hover:text-white'
+                            }`}
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            {isExpanded ? `Ẩn bài nộp (${subs.length})` : `Xem bài nộp (${subs.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAssignment(a.id, a.title)}
+                            className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                            title="Xóa bài tập"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Xóa
+                          </button>
+                        </div>
                       </div>
 
                       {isExpanded && (
@@ -1330,13 +1396,23 @@ E. SeaweedFS S3
                                         {s.score !== null ? `${s.score}/10` : <span className="font-normal text-slate-400">Chưa chấm</span>}
                                       </td>
                                       <td className="whitespace-nowrap px-3 py-2.5 text-right">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleJumpToGrade(s)}
-                                          className="rounded-md bg-[#1E62B5] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#174E93]"
-                                        >
-                                          Chấm điểm
-                                        </button>
+                                        <div className="inline-flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleViewSubmissionFile(s.submissionId)}
+                                            className="inline-flex items-center gap-1 rounded-md border border-[#1E62B5] bg-[#EFF6FF] px-2 py-1 text-[11px] font-semibold text-[#1E62B5] hover:bg-[#1E62B5] hover:text-white"
+                                            title="Mở tệp bài nộp từ S3"
+                                          >
+                                            <ExternalLink className="h-3 w-3" /> Xem tệp
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleJumpToGrade(s)}
+                                            className="rounded-md bg-[#1E62B5] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#174E93]"
+                                          >
+                                            Chấm điểm
+                                          </button>
+                                        </div>
                                       </td>
                                     </tr>
                                   );
@@ -1358,7 +1434,35 @@ E. SeaweedFS S3
       {tab === 'grading' && (
         <div className="grid gap-5 lg:grid-cols-2">
           <form onSubmit={handleGradeRubric} className="rounded-lg border border-[#E2E8F0] bg-white p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">Chấm điểm Ma trận Rubric</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Chấm điểm bài nộp (Strategy Pattern)
+              </h3>
+              <div className="inline-flex rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setGradingMode('RUBRIC')}
+                  className={`rounded px-2.5 py-1 font-semibold transition-colors ${
+                    gradingMode === 'RUBRIC'
+                      ? 'bg-[#1E62B5] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Ma trận Rubric
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGradingMode('SCALE_10')}
+                  className={`rounded px-2.5 py-1 font-semibold transition-colors ${
+                    gradingMode === 'SCALE_10'
+                      ? 'bg-[#1E62B5] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Thang điểm 10
+                </button>
+              </div>
+            </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700">Mã bài nộp (SubmissionId)</label>
               <input
@@ -1368,32 +1472,49 @@ E. SeaweedFS S3
                 className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-1.5 font-mono text-xs"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            {gradingMode === 'SCALE_10' ? (
               <div>
-                <label className="block text-xs font-semibold text-slate-700">Tiêu chí 1: Kiến trúc (60%)</label>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Điểm số trực tiếp (Thang điểm 0 – 10)
+                </label>
                 <input
                   type="number"
-                  step="0.5"
+                  step="0.25"
                   min={0}
                   max={10}
-                  value={c1Score}
-                  onChange={(e) => setC1Score(Number(e.target.value))}
+                  value={scale10Score}
+                  onChange={(e) => setScale10Score(Number(e.target.value))}
                   className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-1.5 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Tiêu chí 2: Trình bày (40%)</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min={0}
-                  max={10}
-                  value={c2Score}
-                  onChange={(e) => setC2Score(Number(e.target.value))}
-                  className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-1.5 text-sm"
-                />
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Tiêu chí 1: Kiến trúc (60%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    max={10}
+                    value={c1Score}
+                    onChange={(e) => setC1Score(Number(e.target.value))}
+                    className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-1.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Tiêu chí 2: Trình bày (40%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    max={10}
+                    value={c2Score}
+                    onChange={(e) => setC2Score(Number(e.target.value))}
+                    className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-1.5 text-sm"
+                  />
+                </div>
               </div>
-            </div>
+            )}
             <div>
               <label className="block text-xs font-semibold text-slate-700">Nhận xét</label>
               <input

@@ -231,6 +231,19 @@ export class AssignmentController {
     return this.service.confirmSubmission(submissionId, req.user, dto.clientSha256);
   }
 
+  @Get('submissions/:id/view-url')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Cấp Presigned GET URL xem/tải tệp bài nộp từ SeaweedFS S3 (GV/Admin hoặc chính SV chủ bài nộp)',
+  })
+  public getSubmissionViewUrl(
+    @Param('id') submissionId: string,
+    @Req() req: { user: JwtUserPayload },
+  ) {
+    return this.service.getSubmissionViewUrl(submissionId, req.user);
+  }
+
   @Get('submissions/:id')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

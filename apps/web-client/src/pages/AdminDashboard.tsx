@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Database,
+  Plus,
   RefreshCw,
   Search,
   Server,
   ShieldAlert,
+  Trash2,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { ApiError, apiFetch } from '../lib/api';
@@ -53,8 +56,29 @@ export function AdminDashboard({
 
   // Filters
   const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('');
   const [logStatusFilter, setLogStatusFilter] = useState('');
   const [logQuery, setLogQuery] = useState('');
+
+  // Admin CRUD forms: Semester, Course Offering, RBAC Scope Assignment
+  const [showSemesterForm, setShowSemesterForm] = useState(false);
+  const [semId, setSemId] = useState('');
+  const [semName, setSemName] = useState('');
+  const [semStart, setSemStart] = useState('2027-02-01');
+  const [semEnd, setSemEnd] = useState('2027-06-15');
+  const [semActive, setSemActive] = useState(false);
+
+  const [showCourseForm, setShowCourseForm] = useState(false);
+  const [cCode, setCCode] = useState('');
+  const [cTitle, setCTitle] = useState('');
+  const [cSemesterId, setCSemesterId] = useState('HK1-2026');
+  const [cInstructorId, setCInstructorId] = useState('');
+  const [cCredits, setCCredits] = useState(3);
+  const [cDesc, setCDesc] = useState('');
+
+  const [rbacUserId, setRbacUserId] = useState('');
+  const [rbacRole, setRbacRole] = useState<'STUDENT' | 'INSTRUCTOR' | 'ADMIN'>('STUDENT');
+  const [rbacCourseId, setRbacCourseId] = useState('');
 
   // NFR IDOR Simulation result
   const [idorResult, setIdorResult] = useState<{
@@ -150,12 +174,143 @@ export function AdminDashboard({
     }
   };
 
-  const filteredUsers = users.filter(
-    (u) =>
-      u.fullName.toLowerCase().includes(userSearch.toLowerCase()) ||
-      u.email.toLowerCase().includes(userSearch.toLowerCase()) ||
-      u.globalRole.toLowerCase().includes(userSearch.toLowerCase()),
-  );
+  const handleCreateSemester = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!semId.trim() || !semName.trim()) {
+      onToast('error', 'Thiếu thông tin', 'Vui lòng nhập Mã học kỳ và Tên học kỳ.');
+      return;
+    }
+    try {
+      await apiFetch('/api/courses/semesters', {
+        method: 'POST',
+        token,
+        body: {
+          id: semId.trim(),
+          name: semName.trim(),
+          startDate: semStart,
+          endDate: semEnd,
+          isActive: semActive,
+        },
+      });
+      setSemId('');
+      setSemName('');
+      setShowSemesterForm(false);
+      onToast('success', 'Đã lưu học kỳ mới');
+      await loadAll();
+    } catch (err) {
+      onToast('error', 'Tạo học kỳ thất bại', (err as Error).message);
+    }
+  };
+
+  const handleDeleteSemester = async (id: string, name: string) => {
+    if (!window.confirm(`Xác nhận xóa học kỳ "${id} — ${name}"?`)) return;
+    try {
+      await apiFetch(`/api/courses/semesters/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        token,
+      });
+      onToast('success', 'Đã xóa học kỳ', id);
+      await loadAll();
+    } catch (err) {
+      onToast('error', 'Xóa học kỳ thất bại', (err as Error).message);
+    }
+  };
+
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cCode.trim() || !cTitle.trim()) {
+      onToast('error', 'Thiếu thông tin', 'Vui lòng nhập Mã học phần và Tên môn học.');
+      return;
+    }
+    const instructors = users.filter((u) => u.globalRole === 'INSTRUCTOR');
+    const chosenInstructor =
+      instructors.find((u) => u.id === cInstructorId) ?? instructors[0];
+    if (!chosenInstructor) {
+      onToast('error', 'Chưa có Giảng viên', 'Không tìm thấy tài khoản Giảng viên để phân công.');
+      return;
+    }
+    try {
+      await apiFetch('/api/courses', {
+        method: 'POST',
+        token,
+        body: {
+          code: cCode.trim().toUpperCase(),
+          title: cTitle.trim(),
+          semesterId: cSemesterId || semesters[0]?.id || 'HK1-2026',
+          instructorId: chosenInstructor.id,
+          instructorName: chosenInstructor.fullName,
+          credits: Number(cCredits) || 3,
+          description: cDesc.trim() || `Lớp học phần ${cTitle.trim()}`,
+        },
+      });
+      setCCode('');
+      setCTitle('');
+      setCDesc('');
+      setShowCourseForm(false);
+      onToast('success', 'Đã tạo lớp học phần mới');
+      await loadAll();
+    } catch (err) {
+      onToast('error', 'Tạo lớp học phần thất bại', (err as Error).message);
+    }
+  };
+
+  const handleDeleteCourse = async (id: string, title: string) => {
+    if (!window.confirm(`Xác nhận xóa lớp học phần "${id} — ${title}"?`)) return;
+    try {
+      await apiFetch(`/api/courses/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        token,
+      });
+      onToast('success', 'Đã xóa lớp học phần', id);
+      await loadAll();
+    } catch (err) {
+      onToast('error', 'Xóa lớp học phần thất bại', (err as Error).message);
+    }
+  };
+
+  const handleAssignRbac = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetUserId = rbacUserId || users[0]?.id;
+    const targetCourse = courses.find((c) => c.id === rbacCourseId) ?? courses[0];
+    if (!targetUserId || !targetCourse) {
+      onToast('error', 'Thiếu thông tin', 'Vui lòng chọn Tài khoản và Lớp học phần.');
+      return;
+    }
+    try {
+      await apiFetch('/api/v1/iam/rbac/assign', {
+        method: 'POST',
+        token,
+        body: {
+          userId: targetUserId,
+          role: rbacRole,
+          semesterId: targetCourse.semesterId,
+          courseOfferingId: targetCourse.id,
+        },
+      });
+      const u = users.find((x) => x.id === targetUserId);
+      onToast(
+        'success',
+        'Đã gán quyền RBAC theo lớp',
+        `${u?.fullName ?? targetUserId} -> ${rbacRole} tại ${targetCourse.id}`,
+      );
+      await loadAll();
+    } catch (err) {
+      onToast('error', 'Gán quyền RBAC thất bại', (err as Error).message);
+    }
+  };
+
+  const instructorUsers = users.filter((u) => u.globalRole === 'INSTRUCTOR');
+
+  const filteredUsers = users.filter((u) => {
+    const matchesRole = !userRoleFilter || u.globalRole === userRoleFilter;
+    const q = userSearch.toLowerCase();
+    const matchesQuery =
+      u.fullName.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      u.studentOrStaffCode.toLowerCase().includes(q) ||
+      u.globalRole.toLowerCase().includes(q);
+    return matchesRole && matchesQuery;
+  });
 
   if (activeSection === 'security') {
     return (
@@ -429,58 +584,287 @@ export function AdminDashboard({
 
       {/* Semesters & Course Offerings */}
       <div className="grid gap-5 lg:grid-cols-2">
-        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
-          <h2 className="mb-3 text-sm font-bold text-slate-900">Học kỳ ({semesters.length})</h2>
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900">Học kỳ ({semesters.length})</h2>
+            <button
+              type="button"
+              onClick={() => setShowSemesterForm((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-[#1E62B5] bg-[#EFF6FF] px-2.5 py-1 text-xs font-semibold text-[#1E62B5] hover:bg-[#1E62B5] hover:text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> {showSemesterForm ? 'Đóng' : 'Thêm học kỳ'}
+            </button>
+          </div>
+
+          {showSemesterForm && (
+            <form
+              onSubmit={handleCreateSemester}
+              className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2 text-xs"
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={semId}
+                  onChange={(e) => setSemId(e.target.value)}
+                  placeholder="Mã HK (VD: HK1-2027)"
+                  className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 focus:border-[#1E62B5] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={semName}
+                  onChange={(e) => setSemName(e.target.value)}
+                  placeholder="Tên học kỳ..."
+                  className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 focus:border-[#1E62B5] focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="date"
+                  value={semStart}
+                  onChange={(e) => setSemStart(e.target.value)}
+                  className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5"
+                />
+                <input
+                  type="date"
+                  value={semEnd}
+                  onChange={(e) => setSemEnd(e.target.value)}
+                  className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <label className="inline-flex items-center gap-1.5 text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={semActive}
+                    onChange={(e) => setSemActive(e.target.checked)}
+                    className="accent-[#1E62B5]"
+                  />
+                  Đang mở học kỳ
+                </label>
+                <button
+                  type="submit"
+                  className="rounded bg-[#1E62B5] px-3 py-1 font-semibold text-white hover:bg-[#174E93]"
+                >
+                  Lưu học kỳ
+                </button>
+              </div>
+            </form>
+          )}
+
           <div className="divide-y divide-[#E2E8F0] text-xs">
             {semesters.map((s) => (
-              <div key={s.id} className="flex items-center justify-between py-2.5">
+              <div key={s.id} className="flex items-center justify-between gap-2 py-2.5">
                 <div>
                   <div className="font-semibold text-slate-900">{s.id} — {s.name}</div>
                   <div className="text-slate-500">{s.startDate} → {s.endDate}</div>
                 </div>
-                <span
-                  className={`rounded px-2 py-0.5 font-semibold ${
-                    s.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {s.isActive ? 'Đang mở' : 'Sắp tới'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded px-2 py-0.5 font-semibold ${
+                      s.isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {s.isActive ? 'Đang mở' : 'Sắp tới'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSemester(s.id, s.name)}
+                    className="rounded border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
+                    title="Xóa học kỳ"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4">
-          <h2 className="mb-3 text-sm font-bold text-slate-900">Lớp học phần ({courses.length})</h2>
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900">Lớp học phần ({courses.length})</h2>
+            <button
+              type="button"
+              onClick={() => setShowCourseForm((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-[#1E62B5] bg-[#EFF6FF] px-2.5 py-1 text-xs font-semibold text-[#1E62B5] hover:bg-[#1E62B5] hover:text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> {showCourseForm ? 'Đóng' : 'Thêm lớp'}
+            </button>
+          </div>
+
+          {showCourseForm && (
+            <form
+              onSubmit={handleCreateCourse}
+              className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2 text-xs"
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={cCode}
+                  onChange={(e) => setCCode(e.target.value)}
+                  placeholder="Mã HP (VD: SE405)"
+                  className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 focus:border-[#1E62B5] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={cTitle}
+                  onChange={(e) => setCTitle(e.target.value)}
+                  placeholder="Tên môn học..."
+                  className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 focus:border-[#1E62B5] focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <select
+                  value={cSemesterId}
+                  onChange={(e) => setCSemesterId(e.target.value)}
+                  className="rounded border border-[#E2E8F0] bg-white px-2 py-1.5"
+                >
+                  {semesters.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.id}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={cInstructorId || instructorUsers[0]?.id || ''}
+                  onChange={(e) => setCInstructorId(e.target.value)}
+                  className="rounded border border-[#E2E8F0] bg-white px-2 py-1.5"
+                >
+                  {instructorUsers.map((ins) => (
+                    <option key={ins.id} value={ins.id}>
+                      {ins.fullName}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={cCredits}
+                  onChange={(e) => setCCredits(Number(e.target.value))}
+                  placeholder="Số TC"
+                  className="rounded border border-[#E2E8F0] bg-white px-2 py-1.5"
+                />
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={cDesc}
+                  onChange={(e) => setCDesc(e.target.value)}
+                  placeholder="Mô tả ngắn học phần..."
+                  className="flex-1 rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 focus:border-[#1E62B5] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded bg-[#1E62B5] px-3 py-1 font-semibold text-white hover:bg-[#174E93]"
+                >
+                  Lưu lớp
+                </button>
+              </div>
+            </form>
+          )}
+
           <div className="divide-y divide-[#E2E8F0] text-xs">
             {courses.map((c) => (
-              <div key={c.id} className="flex items-center justify-between py-2.5">
+              <div key={c.id} className="flex items-center justify-between gap-2 py-2.5">
                 <div>
                   <div className="font-semibold text-slate-900">{c.code} — {c.title}</div>
                   <div className="text-slate-500">{c.semesterId} · {c.instructorName}</div>
                 </div>
-                <span className="rounded bg-[#EFF6FF] px-2 py-0.5 font-mono text-[#1E62B5]">
-                  {c.credits} TC
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded bg-[#EFF6FF] px-2 py-0.5 font-mono text-[#1E62B5]">
+                    {c.credits} TC
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCourse(c.id, c.title)}
+                    className="rounded border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
+                    title="Xóa lớp học phần"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </div>
       </div>
 
+      {/* RBAC Scope Assignment Box */}
+      <form
+        onSubmit={handleAssignRbac}
+        className="rounded-lg border border-[#E2E8F0] bg-white p-4 space-y-3"
+      >
+        <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+          <UserCheck className="h-4 w-4 text-[#1E62B5]" />
+          Gán quyền RBAC theo Lớp học phần (FR-02)
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-4">
+          <select
+            value={rbacUserId || users[0]?.id || ''}
+            onChange={(e) => setRbacUserId(e.target.value)}
+            className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+          >
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.fullName} ({u.studentOrStaffCode})
+              </option>
+            ))}
+          </select>
+          <select
+            value={rbacRole}
+            onChange={(e) => setRbacRole(e.target.value as typeof rbacRole)}
+            className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="STUDENT">Vai trò: STUDENT</option>
+            <option value="INSTRUCTOR">Vai trò: INSTRUCTOR</option>
+            <option value="ADMIN">Vai trò: ADMIN</option>
+          </select>
+          <select
+            value={rbacCourseId || courses[0]?.id || ''}
+            onChange={(e) => setRbacCourseId(e.target.value)}
+            className="rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs"
+          >
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.code} — {c.semesterId}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            className="rounded-md bg-[#1E62B5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#174E93]"
+          >
+            Gán quyền vào lớp
+          </button>
+        </div>
+      </form>
+
       {/* Users Table */}
       <div className="rounded-lg border border-[#E2E8F0] bg-white">
         <div className="flex flex-col gap-3 border-b border-[#E2E8F0] p-4 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-sm font-bold text-slate-900">Quản lý Tài khoản ({filteredUsers.length})</h2>
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
-            <input
-              type="text"
-              value={userSearch}
-              onChange={(e) => setUserSearch(e.target.value)}
-              placeholder="Tìm tên, email hoặc vai trò..."
-              className="w-full rounded border border-[#E2E8F0] py-1.5 pl-8 pr-3 text-xs focus:border-[#1E62B5] focus:outline-none"
-            />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <select
+              value={userRoleFilter}
+              onChange={(e) => setUserRoleFilter(e.target.value)}
+              className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs focus:border-[#1E62B5] focus:outline-none"
+            >
+              <option value="">Tất cả vai trò</option>
+              <option value="ADMIN">ADMIN</option>
+              <option value="INSTRUCTOR">INSTRUCTOR</option>
+              <option value="STUDENT">STUDENT</option>
+            </select>
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Tìm tên, mã SV/CB, email..."
+                className="w-full rounded border border-[#E2E8F0] py-1.5 pl-8 pr-3 text-xs focus:border-[#1E62B5] focus:outline-none"
+              />
+            </div>
           </div>
         </div>
         <div className="overflow-x-auto">
