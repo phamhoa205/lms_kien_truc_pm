@@ -151,6 +151,41 @@ export class AssignmentController {
     return this.service.listAssignments(courseOfferingId);
   }
 
+  @Get('assignments/course/:courseOfferingId/my-submissions')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Lấy danh sách bài nộp của sinh viên đang đăng nhập trong lớp học phần (giữ trạng thái sau reload)',
+  })
+  public getMySubmissionsByCourse(
+    @Param('courseOfferingId') courseOfferingId: string,
+    @Req() req: { user: JwtUserPayload },
+  ) {
+    return this.service.getMySubmissionsByCourse(req.user.sub, courseOfferingId);
+  }
+
+  @Get('assignments/course/:courseOfferingId/submissions')
+  @UseGuards(JwtAuthGuard, ScopedRbacGuard)
+  @Roles(Role.ADMIN, Role.INSTRUCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Giảng viên/Admin xem toàn bộ bài nộp của sinh viên trong lớp học phần (kèm thông tin SV qua IAM contract)',
+  })
+  public listSubmissionsByCourse(@Param('courseOfferingId') courseOfferingId: string) {
+    return this.service.listSubmissionsByCourse(courseOfferingId);
+  }
+
+  @Get('assignments/:id/submissions')
+  @UseGuards(JwtAuthGuard, ScopedRbacGuard)
+  @Roles(Role.ADMIN, Role.INSTRUCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Giảng viên/Admin xem danh sách bài nộp theo bài tập (assignmentId)',
+  })
+  public listSubmissionsByAssignment(@Param('id') assignmentId: string) {
+    return this.service.listSubmissionsByAssignment(assignmentId);
+  }
+
   @Post('assignments')
   @UseGuards(JwtAuthGuard, ScopedRbacGuard)
   @Roles(Role.ADMIN, Role.INSTRUCTOR)

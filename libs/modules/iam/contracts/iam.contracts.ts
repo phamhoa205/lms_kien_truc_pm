@@ -18,3 +18,9 @@ export interface AuthTokenResponseDto {
   devOtpPreview?: string;
   user?: UserSummaryDto;
 }
+
+export const IAM_USER_DIRECTORY_TOKEN = 'IAM_USER_DIRECTORY_TOKEN';
+
+export interface IIamUserDirectory {
+  findUserSummaryById(userId: string): Promise<UserSummaryDto | null>;
+}

@@ -17,11 +17,13 @@ import {
   Role,
 } from '@unilms/building-blocks/security';
 import { S3StorageService } from '@unilms/building-blocks/storage';
+import { IAM_USER_DIRECTORY_TOKEN, IIamUserDirectory } from '@unilms/iam/contracts';
 import {
   ASSIGNMENT_EVENTS,
   AssignmentDto,
   GradingMode,
   RubricCriterionDto,
+  SubmissionDetailDto,
   SubmissionReceiptDto,
   SubmissionReceivedEventPayload,
 } from '../contracts';
@@ -54,6 +56,9 @@ export class AssignmentService implements OnModuleInit {
     @Optional()
     @Inject(ACADEMIC_PORTAL_ADAPTER_TOKEN)
     private readonly portalAdapter?: IAcademicPortalAdapter,
+    @Optional()
+    @Inject(IAM_USER_DIRECTORY_TOKEN)
+    private readonly userDirectory?: IIamUserDirectory,
   ) {}
 
   public async onModuleInit(): Promise<void> {
@@ -184,6 +189,7 @@ export class AssignmentService implements OnModuleInit {
       300,
     );
 
+    const userSummary = await this.userDirectory?.findUserSummaryById(user.sub);
     const sub = new SubmissionEntity({
       id: submissionId,
       assignmentId,
@@ -192,6 +198,9 @@ export class AssignmentService implements OnModuleInit {
       objectKey,
       idempotencyKey: idempotencyKey ? `${user.sub}:${assignmentId}:${idempotencyKey}` : undefined,
       status: 'PENDING_UPLOAD',
+      studentCode: userSummary?.studentOrStaffCode,
+      studentName: userSummary?.fullName ?? user.fullName,
+      studentEmail: userSummary?.email ?? user.email,
     });
     sub.isLate = isLate;
     this.repo.saveSubmission(sub);
@@ -227,6 +236,12 @@ export class AssignmentService implements OnModuleInit {
     }
 
     const serverTimestamp = new Date(now).toISOString();
+    if (!sub.studentCode || !sub.studentName || !sub.studentEmail) {
+      const userSummary = await this.userDirectory?.findUserSummaryById(sub.studentId);
+      sub.studentCode = sub.studentCode ?? userSummary?.studentOrStaffCode;
+      sub.studentName = sub.studentName ?? userSummary?.fullName ?? user.fullName;
+      sub.studentEmail = sub.studentEmail ?? userSummary?.email ?? user.email;
+    }
     sub.clientSha256 = clientSha256.trim().toLowerCase();
     sub.serverTimestamp = serverTimestamp;
     sub.status = 'RECEIVED';
@@ -326,6 +341,73 @@ export class AssignmentService implements OnModuleInit {
     const sub = this.repo.findSubmissionById(submissionId);
     if (!sub) throw new NotFoundException(`Submission '${submissionId}' not found.`);
     return sub;
+  }
+
+  public async getMySubmissionsByCourse(
+    studentId: string,
+    courseOfferingId: string,
+  ): Promise<SubmissionDetailDto[]> {
+    const subs = this.repo
+      .listSubmissionsByStudentAndCourse(studentId, courseOfferingId)
+      .filter((s) => s.status !== 'PENDING_UPLOAD')
+      .sort((a, b) => this.submissionTimeMs(b) - this.submissionTimeMs(a));
+    return Promise.all(subs.map((s) => this.toSubmissionDetailDto(s)));
+  }
+
+  public async listSubmissionsByAssignment(assignmentId: string): Promise<SubmissionDetailDto[]> {
+    const subs = this.repo
+      .listSubmissionsByAssignment(assignmentId)
+      .filter((s) => s.status !== 'PENDING_UPLOAD')
+      .sort((a, b) => this.submissionTimeMs(b) - this.submissionTimeMs(a));
+    return Promise.all(subs.map((s) => this.toSubmissionDetailDto(s)));
+  }
+
+  public async listSubmissionsByCourse(courseOfferingId: string): Promise<SubmissionDetailDto[]> {
+    const subs = this.repo
+      .listSubmissionsByCourse(courseOfferingId)
+      .filter((s) => s.status !== 'PENDING_UPLOAD')
+      .sort((a, b) => this.submissionTimeMs(b) - this.submissionTimeMs(a));
+    return Promise.all(subs.map((s) => this.toSubmissionDetailDto(s)));
+  }
+
+  private submissionTimeMs(s: SubmissionEntity): number {
+    if (s.serverTimestamp) {
+      const ms = new Date(s.serverTimestamp).getTime();
+      if (!Number.isNaN(ms)) return ms;
+    }
+    return s.updatedAt?.getTime?.() ?? s.createdAt?.getTime?.() ?? 0;
+  }
+
+  private async toSubmissionDetailDto(sub: SubmissionEntity): Promise<SubmissionDetailDto> {
+    let studentCode = sub.studentCode;
+    let studentName = sub.studentName;
+    let email = sub.studentEmail;
+
+    if (!studentCode || !studentName || !email) {
+      const summary = await this.userDirectory?.findUserSummaryById(sub.studentId);
+      if (summary) {
+        studentCode = studentCode ?? summary.studentOrStaffCode;
+        studentName = studentName ?? summary.fullName;
+        email = email ?? summary.email;
+      }
+    }
+
+    return {
+      submissionId: sub.id,
+      assignmentId: sub.assignmentId,
+      courseOfferingId: sub.courseOfferingId,
+      studentId: sub.studentId,
+      studentCode: studentCode ?? sub.studentId.slice(0, 8).toUpperCase(),
+      studentName: studentName ?? `Sinh viên (${sub.studentId.slice(0, 8)})`,
+      email: email ?? '',
+      submittedAt: sub.serverTimestamp ?? sub.updatedAt.toISOString(),
+      isLate: sub.isLate,
+      sha256Hash: sub.serverSha256 ?? sub.clientSha256 ?? '',
+      fileKey: sub.objectKey,
+      status: sub.status,
+      score: typeof sub.score === 'number' ? sub.score : null,
+      feedback: sub.feedback,
+    };
   }
 
   // --- QAS-5: Anti-IDOR Protected Grade Update (PUT /api/grades/:id) ---

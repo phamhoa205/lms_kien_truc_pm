@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, uploadFileToPresignedUrl } from '../lib/api';
 import {
+  Assignment,
   CourseOffering,
   CourseSectionNode,
   Gradebook,
@@ -21,6 +22,7 @@ import {
   QuestionType,
   Quiz,
   QuizAttemptHistory,
+  SubmissionDetail,
   UserProfile,
 } from '../types';
 
@@ -110,19 +112,27 @@ export function InstructorDashboard({
   const [courseQuizzes, setCourseQuizzes] = useState<Quiz[]>([]);
   const [courseAttempts, setCourseAttempts] = useState<QuizAttemptHistory[]>([]);
   const [attemptQuizFilter, setAttemptQuizFilter] = useState<string>('');
+  const [courseAssignments, setCourseAssignments] = useState<Assignment[]>([]);
+  const [courseSubmissions, setCourseSubmissions] = useState<SubmissionDetail[]>([]);
+  const [expandedAssignmentId, setExpandedAssignmentId] = useState<string | null>(null);
+  const [loadingAssignmentSubs, setLoadingAssignmentSubs] = useState<string | null>(null);
 
   const loadCourseData = async (cid: string) => {
     try {
-      const [treeRes, gbRes, qzRes, attRes] = await Promise.all([
+      const [treeRes, gbRes, qzRes, attRes, assignRes, subRes] = await Promise.all([
         apiFetch<CourseSectionNode[]>(`/api/courses/${cid}/tree`, { token }),
         apiFetch<Gradebook>(`/api/assignments/${cid}/gradebook`, { token }),
         apiFetch<Quiz[]>(`/api/quizzes?courseOfferingId=${encodeURIComponent(cid)}`, { token }),
         apiFetch<QuizAttemptHistory[]>(`/api/quizzes/course/${encodeURIComponent(cid)}/attempts`, { token }),
+        apiFetch<Assignment[]>(`/api/assignments?courseOfferingId=${encodeURIComponent(cid)}`, { token }),
+        apiFetch<SubmissionDetail[]>(`/api/assignments/course/${encodeURIComponent(cid)}/submissions`, { token }),
       ]);
       setTree(treeRes.data);
       setGradebook(gbRes.data);
       setCourseQuizzes(qzRes.data);
       setCourseAttempts(attRes.data);
+      setCourseAssignments(assignRes.data);
+      setCourseSubmissions(subRes.data);
       setLessonSectionId((prev) => {
         if (treeRes.data.some((s) => s.id === prev)) return prev;
         return treeRes.data[0]?.id ?? '';
@@ -130,6 +140,40 @@ export function InstructorDashboard({
     } catch {
       // ignore
     }
+  };
+
+  const handleToggleAssignmentSubmissions = async (assignmentId: string) => {
+    if (expandedAssignmentId === assignmentId) {
+      setExpandedAssignmentId(null);
+      return;
+    }
+    setExpandedAssignmentId(assignmentId);
+    setLoadingAssignmentSubs(assignmentId);
+    try {
+      const res = await apiFetch<SubmissionDetail[]>(
+        `/api/assignments/${encodeURIComponent(assignmentId)}/submissions`,
+        { token },
+      );
+      setCourseSubmissions((prev) => {
+        const others = prev.filter((s) => s.assignmentId !== assignmentId);
+        return [...res.data, ...others];
+      });
+    } catch {
+      // keep existing loaded submissions
+    } finally {
+      setLoadingAssignmentSubs(null);
+    }
+  };
+
+  const handleJumpToGrade = (sub: SubmissionDetail) => {
+    setGradeSubId(sub.submissionId);
+    if (sub.feedback) setGradeFeedback(sub.feedback);
+    setTab('grading');
+    onToast(
+      'info',
+      'Đã chọn bài nộp để chấm điểm',
+      `${sub.studentName} (${sub.studentCode}) — SubmissionId: ${sub.submissionId.slice(0, 12)}...`,
+    );
   };
 
   useEffect(() => {
@@ -1053,114 +1097,262 @@ E. SeaweedFS S3
       )}
 
       {tab === 'assignment' && (
-        <form
-          onSubmit={handleCreateAssignment}
-          className="max-w-xl rounded-lg border border-[#E2E8F0] bg-white p-5 space-y-4"
-        >
-          <h3 className="text-sm font-semibold text-slate-900">Tạo bài tập mới cho {selectedCourseId}</h3>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">Tiêu đề bài tập</label>
-            <input
-              type="text"
-              value={assignTitle}
-              onChange={(e) => setAssignTitle(e.target.value)}
-              placeholder="VD: Bài tập 2: Triển khai RabbitMQ Persistent Queue"
-              className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">Hướng dẫn chi tiết</label>
-            <textarea
-              rows={3}
-              value={assignInstr}
-              onChange={(e) => setAssignInstr(e.target.value)}
-              className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">Phương thức chấm điểm (Strategy)</label>
-            <select
-              value={assignMode}
-              onChange={(e) => setAssignMode(e.target.value as typeof assignMode)}
-              className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm"
-            >
-              <option value="RUBRIC">Ma trận Rubric (có trọng số)</option>
-              <option value="SCALE_10">Thang điểm 10</option>
-            </select>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-5">
+          <form
+            onSubmit={handleCreateAssignment}
+            className="max-w-xl rounded-lg border border-[#E2E8F0] bg-white p-5 space-y-4"
+          >
+            <h3 className="text-sm font-semibold text-slate-900">Tạo bài tập mới cho {selectedCourseId}</h3>
             <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Hạn nộp bài (Soft Deadline)
-              </label>
+              <label className="block text-xs font-semibold text-slate-700">Tiêu đề bài tập</label>
               <input
-                type="datetime-local"
-                value={softDeadlineInput}
-                onChange={(e) => handleSoftDeadlineChange(e.target.value)}
-                required
+                type="text"
+                value={assignTitle}
+                onChange={(e) => setAssignTitle(e.target.value)}
+                placeholder="VD: Bài tập 2: Triển khai RabbitMQ Persistent Queue"
                 className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
               />
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">Hướng dẫn chi tiết</label>
+              <textarea
+                rows={3}
+                value={assignInstr}
+                onChange={(e) => setAssignInstr(e.target.value)}
+                className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">Phương thức chấm điểm (Strategy)</label>
+              <select
+                value={assignMode}
+                onChange={(e) => setAssignMode(e.target.value as typeof assignMode)}
+                className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm"
+              >
+                <option value="RUBRIC">Ma trận Rubric (có trọng số)</option>
+                <option value="SCALE_10">Thang điểm 10</option>
+              </select>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Hạn nộp bài (Soft Deadline)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={softDeadlineInput}
+                  onChange={(e) => handleSoftDeadlineChange(e.target.value)}
+                  required
+                  className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  Thời gian cho phép nộp muộn (Gia hạn)
+                </label>
+                <select
+                  value={graceOption}
+                  onChange={(e) => handleGraceChange(e.target.value as GraceOption)}
+                  className="mt-1 w-full rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
+                >
+                  <option value="none">Không gia hạn (khóa ngay khi hết hạn)</option>
+                  <option value="1d">+1 ngày (24 giờ)</option>
+                  <option value="2d">+2 ngày (48 giờ)</option>
+                  <option value="custom">Tùy chỉnh hạn đóng bài</option>
+                </select>
+              </div>
+            </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Thời gian cho phép nộp muộn (Gia hạn)
+                Hạn đóng bài / Hạn nộp cứng (Hard Deadline)
               </label>
-              <select
-                value={graceOption}
-                onChange={(e) => handleGraceChange(e.target.value as GraceOption)}
-                className="mt-1 w-full rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
-              >
-                <option value="none">Không gia hạn (khóa ngay khi hết hạn)</option>
-                <option value="1d">+1 ngày (24 giờ)</option>
-                <option value="2d">+2 ngày (48 giờ)</option>
-                <option value="custom">Tùy chỉnh hạn đóng bài</option>
-              </select>
+              <input
+                type="datetime-local"
+                value={hardDeadlineInput}
+                onChange={(e) => {
+                  setGraceOption('custom');
+                  setHardDeadlineInput(e.target.value);
+                  setDeadlineError(null);
+                }}
+                required
+                className={`mt-1 w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
+                  deadlineError
+                    ? 'border-red-500 focus:border-red-600'
+                    : 'border-[#E2E8F0] focus:border-[#1E62B5]'
+                }`}
+              />
+              {deadlineError && <p className="mt-1 text-xs text-red-600">{deadlineError}</p>}
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">
-              Hạn đóng bài / Hạn nộp cứng (Hard Deadline)
-            </label>
-            <input
-              type="datetime-local"
-              value={hardDeadlineInput}
-              onChange={(e) => {
-                setGraceOption('custom');
-                setHardDeadlineInput(e.target.value);
-                setDeadlineError(null);
-              }}
-              required
-              className={`mt-1 w-full rounded-md border px-3 py-2 text-sm focus:outline-none ${
-                deadlineError
-                  ? 'border-red-500 focus:border-red-600'
-                  : 'border-[#E2E8F0] focus:border-[#1E62B5]'
-              }`}
-            />
-            {deadlineError && <p className="mt-1 text-xs text-red-600">{deadlineError}</p>}
-          </div>
+            <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-slate-600">
+              Nộp sau{' '}
+              <strong className="text-slate-900">
+                {softDeadlineInput ? new Date(softDeadlineInput).toLocaleString('vi-VN') : '—'}
+              </strong>{' '}
+              sẽ bị tính là <strong className="text-amber-700">Nộp muộn</strong>; sau{' '}
+              <strong className="text-slate-900">
+                {hardDeadlineInput ? new Date(hardDeadlineInput).toLocaleString('vi-VN') : '—'}
+              </strong>{' '}
+              hệ thống tự động khóa không cho nộp nữa.
+            </div>
 
-          <div className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs text-slate-600">
-            Nộp sau{' '}
-            <strong className="text-slate-900">
-              {softDeadlineInput ? new Date(softDeadlineInput).toLocaleString('vi-VN') : '—'}
-            </strong>{' '}
-            sẽ bị tính là <strong className="text-amber-700">Nộp muộn</strong>; sau{' '}
-            <strong className="text-slate-900">
-              {hardDeadlineInput ? new Date(hardDeadlineInput).toLocaleString('vi-VN') : '—'}
-            </strong>{' '}
-            hệ thống tự động khóa không cho nộp nữa.
-          </div>
+            <button
+              type="submit"
+              className="rounded-md bg-[#1E62B5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#174E93]"
+            >
+              Lưu bài tập
+            </button>
+          </form>
 
-          <button
-            type="submit"
-            className="rounded-md bg-[#1E62B5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#174E93]"
-          >
-            Lưu bài tập
-          </button>
-        </form>
+          {/* Quản lý bài tập & Danh sách bài nộp của Sinh viên */}
+          <div className="rounded-lg border border-[#E2E8F0] bg-white p-5 space-y-4">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Danh sách bài tập &amp; Quản lý bài nộp của Sinh viên ({courseAssignments.length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Nhấn &quot;Xem bài nộp&quot; trên từng bài tập để kiểm tra thông tin sinh viên, mã SHA-256 và chuyển nhanh sang chấm điểm.
+                </p>
+              </div>
+            </div>
+
+            {courseAssignments.length === 0 ? (
+              <p className="text-xs text-slate-500">Chưa có bài tập nào trong lớp học phần này.</p>
+            ) : (
+              <div className="space-y-3">
+                {courseAssignments.map((a) => {
+                  const subs = courseSubmissions.filter((s) => s.assignmentId === a.id);
+                  const isExpanded = expandedAssignmentId === a.id;
+                  return (
+                    <div
+                      key={a.id}
+                      className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3"
+                    >
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-slate-900">{a.title}</div>
+                          <div className="mt-0.5 text-xs text-slate-500">
+                            Hạn nộp: <strong className="text-slate-700">{new Date(a.softDeadline).toLocaleString('vi-VN')}</strong> · Hạn đóng:{' '}
+                            <strong className="text-slate-700">{new Date(a.hardDeadline).toLocaleString('vi-VN')}</strong> · {a.gradingMode} ({a.weightPercent}%)
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleAssignmentSubmissions(a.id)}
+                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            isExpanded
+                              ? 'border-[#1E62B5] bg-[#1E62B5] text-white'
+                              : 'border-[#1E62B5] bg-[#EFF6FF] text-[#1E62B5] hover:bg-[#1E62B5] hover:text-white'
+                          }`}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          {isExpanded ? `Ẩn bài nộp (${subs.length})` : `Xem bài nộp (${subs.length})`}
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="rounded-md border border-[#E2E8F0] bg-white overflow-x-auto">
+                          {loadingAssignmentSubs === a.id ? (
+                            <div className="p-4 text-center text-xs text-slate-500">
+                              Đang tải danh sách bài nộp...
+                            </div>
+                          ) : subs.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-slate-500">
+                              Chưa có sinh viên nào nộp bài cho bài tập này.
+                            </div>
+                          ) : (
+                            <table className="min-w-full divide-y divide-[#E2E8F0] text-left text-xs">
+                              <thead className="bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                                <tr>
+                                  <th className="px-3 py-2">Sinh viên</th>
+                                  <th className="px-3 py-2">Thời gian nộp</th>
+                                  <th className="px-3 py-2">Trạng thái</th>
+                                  <th className="px-3 py-2">Mã SHA-256 / Tệp nộp</th>
+                                  <th className="px-3 py-2">Điểm</th>
+                                  <th className="px-3 py-2 text-right">Thao tác</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#E2E8F0]">
+                                {subs.map((s) => {
+                                  const fileName = s.fileKey.split('/').pop() ?? s.fileKey;
+                                  return (
+                                    <tr key={s.submissionId} className="hover:bg-[#F8FAFC]">
+                                      <td className="px-3 py-2.5">
+                                        <div className="font-semibold text-slate-900">{s.studentName}</div>
+                                        <div className="text-[11px] text-slate-500">
+                                          {s.studentCode}
+                                          {s.email ? ` · ${s.email}` : ''}
+                                        </div>
+                                      </td>
+                                      <td className="whitespace-nowrap px-3 py-2.5 text-slate-700">
+                                        {new Date(s.submittedAt).toLocaleString('vi-VN')}
+                                      </td>
+                                      <td className="px-3 py-2.5">
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                              s.isLate
+                                                ? 'border border-amber-300 bg-amber-50 text-amber-800'
+                                                : 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                                            }`}
+                                          >
+                                            {s.isLate ? 'Nộp muộn' : 'Đúng hạn'}
+                                          </span>
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                              s.status === 'VERIFIED'
+                                                ? 'bg-emerald-100 text-emerald-800'
+                                                : s.status === 'QUARANTINED'
+                                                  ? 'bg-red-100 text-red-800'
+                                                  : 'bg-amber-100 text-amber-800'
+                                            }`}
+                                          >
+                                            {s.status}
+                                          </span>
+                                        </div>
+                                      </td>
+                                      <td className="px-3 py-2.5">
+                                        <div className="max-w-[200px] truncate font-medium text-slate-800" title={s.fileKey}>
+                                          {fileName}
+                                        </div>
+                                        <div
+                                          className="max-w-[200px] truncate font-mono text-[10px] text-slate-500"
+                                          title={s.sha256Hash}
+                                        >
+                                          SHA-256: {s.sha256Hash || '—'}
+                                        </div>
+                                      </td>
+                                      <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-slate-900">
+                                        {s.score !== null ? `${s.score}/10` : <span className="font-normal text-slate-400">Chưa chấm</span>}
+                                      </td>
+                                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleJumpToGrade(s)}
+                                          className="rounded-md bg-[#1E62B5] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#174E93]"
+                                        >
+                                          Chấm điểm
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {tab === 'grading' && (

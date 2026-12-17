@@ -35,6 +35,7 @@ import {
   Gradebook,
   Quiz,
   QuizAttemptHistory,
+  SubmissionDetail,
   SubmissionReceipt,
 } from '../types';
 
@@ -122,11 +123,33 @@ export function CourseDetailPage({
 
   const loadAssignments = async () => {
     try {
-      const res = await apiFetch<Assignment[]>(
-        `/api/assignments?courseOfferingId=${encodeURIComponent(course.id)}`,
-        { token },
-      );
-      setAssignments(res.data);
+      const [assignRes, mySubsRes] = await Promise.all([
+        apiFetch<Assignment[]>(
+          `/api/assignments?courseOfferingId=${encodeURIComponent(course.id)}`,
+          { token },
+        ),
+        apiFetch<SubmissionDetail[]>(
+          `/api/assignments/course/${encodeURIComponent(course.id)}/my-submissions`,
+          { token },
+        ).catch(() => ({ data: [] as SubmissionDetail[] })),
+      ]);
+      setAssignments(assignRes.data);
+
+      // Hydrate latest submission receipt per assignmentId (persists across F5 reload / re-login)
+      const latestMap: Record<string, SubmissionReceipt> = {};
+      for (const s of mySubsRes.data) {
+        if (!latestMap[s.assignmentId]) {
+          latestMap[s.assignmentId] = {
+            submissionId: s.submissionId,
+            assignmentId: s.assignmentId,
+            sha256: s.sha256Hash,
+            serverTimestamp: s.submittedAt,
+            status: s.status,
+            isLate: s.isLate,
+          };
+        }
+      }
+      setReceipts((prev) => ({ ...prev, ...latestMap }));
     } catch {
       // ignore
     }
@@ -189,6 +212,12 @@ export function CourseDetailPage({
     void loadQuizzes();
     void loadForumAndGradebook();
   }, [course.id]);
+
+  useEffect(() => {
+    if (activeTab === 'assignments') {
+      void loadAssignments();
+    }
+  }, [activeTab]);
 
   // --- Lesson View & Completion ---
   const handleViewLesson = async (lessonId: string) => {
@@ -811,6 +840,23 @@ export function CourseDetailPage({
                   <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                     <h3 className="text-base font-semibold text-slate-900">{a.title}</h3>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {receipt && (
+                        <>
+                          <span className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Đã nộp · {receipt.status}
+                          </span>
+                          <span
+                            className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                              receipt.isLate
+                                ? 'border border-amber-300 bg-amber-50 text-amber-800'
+                                : 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {receipt.isLate ? 'Nộp muộn' : 'Đúng hạn'}
+                          </span>
+                        </>
+                      )}
                       {isClosed && (
                         <span className="rounded border border-red-300 bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">
                           Đã đóng (Quá hạn nộp)
@@ -863,7 +909,9 @@ export function CourseDetailPage({
                         ? 'Đã đóng nộp bài'
                         : uploadingId === a.id
                           ? 'Đang tính SHA-256 & Tải lên...'
-                          : 'Nộp bài (Presigned PUT)'}
+                          : receipt
+                            ? 'Nộp lại / Cập nhật bài'
+                            : 'Nộp bài (Presigned PUT)'}
                     </button>
                   </div>
 

@@ -113,6 +113,9 @@ export class SubmissionEntity extends BaseEntity<string> {
   public readonly objectKey: string;
   public readonly idempotencyKey?: string;
   public status: SubmissionStatus;
+  public studentCode?: string;
+  public studentName?: string;
+  public studentEmail?: string;
   public clientSha256?: string;
   public serverSha256?: string;
   public serverTimestamp?: string;
@@ -129,6 +132,9 @@ export class SubmissionEntity extends BaseEntity<string> {
     objectKey: string;
     idempotencyKey?: string;
     status?: SubmissionStatus;
+    studentCode?: string;
+    studentName?: string;
+    studentEmail?: string;
   }) {
     super(props.id);
     this.assignmentId = props.assignmentId;
@@ -137,5 +143,8 @@ export class SubmissionEntity extends BaseEntity<string> {
     this.objectKey = props.objectKey;
     this.idempotencyKey = props.idempotencyKey;
     this.status = props.status ?? 'PENDING_UPLOAD';
+    this.studentCode = props.studentCode;
+    this.studentName = props.studentName;
+    this.studentEmail = props.studentEmail;
   }
 }

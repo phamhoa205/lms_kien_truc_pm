@@ -39,6 +39,9 @@ export class AssignmentRepository implements OnModuleInit {
           assignment_id VARCHAR(64) NOT NULL,
           course_offering_id VARCHAR(64) NOT NULL,
           student_id VARCHAR(64) NOT NULL,
+          student_code VARCHAR(64),
+          student_name VARCHAR(255),
+          student_email VARCHAR(255),
           object_key VARCHAR(512) NOT NULL,
           idempotency_key VARCHAR(255),
           status VARCHAR(32) NOT NULL DEFAULT 'PENDING_UPLOAD',
@@ -53,6 +56,9 @@ export class AssignmentRepository implements OnModuleInit {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
       `);
+      await this.db.query(`ALTER TABLE assignment_schema.submission_records ADD COLUMN IF NOT EXISTS student_code VARCHAR(64)`);
+      await this.db.query(`ALTER TABLE assignment_schema.submission_records ADD COLUMN IF NOT EXISTS student_name VARCHAR(255)`);
+      await this.db.query(`ALTER TABLE assignment_schema.submission_records ADD COLUMN IF NOT EXISTS student_email VARCHAR(255)`);
     } catch (err) {
       this.logger.warn(`Assignment table ensure failed: ${(err as Error).message}`);
     }
@@ -112,6 +118,9 @@ export class AssignmentRepository implements OnModuleInit {
         assignment_id: string;
         course_offering_id: string;
         student_id: string;
+        student_code: string | null;
+        student_name: string | null;
+        student_email: string | null;
         object_key: string;
         idempotency_key: string | null;
         status: SubmissionStatus;
@@ -123,10 +132,12 @@ export class AssignmentRepository implements OnModuleInit {
         rubric_json: RubricCriterionDto[] | null;
         feedback: string | null;
       }>(`
-        SELECT id, assignment_id, course_offering_id, student_id, object_key, idempotency_key,
+        SELECT id, assignment_id, course_offering_id, student_id,
+               student_code, student_name, student_email,
+               object_key, idempotency_key,
                status, client_sha256, server_sha256, server_timestamp, is_late, score, rubric_json, feedback
         FROM assignment_schema.submission_records
-        ORDER BY created_at DESC
+        ORDER BY COALESCE(server_timestamp, created_at) DESC
       `);
 
       for (const r of sRows.rows) {
@@ -138,6 +149,9 @@ export class AssignmentRepository implements OnModuleInit {
           objectKey: r.object_key,
           idempotencyKey: r.idempotency_key ?? undefined,
           status: r.status,
+          studentCode: r.student_code ?? undefined,
+          studentName: r.student_name ?? undefined,
+          studentEmail: r.student_email ?? undefined,
         });
         sub.clientSha256 = r.client_sha256 ?? undefined;
         sub.serverSha256 = r.server_sha256 ?? undefined;
@@ -203,7 +217,13 @@ export class AssignmentRepository implements OnModuleInit {
       studentId: '33333333-3333-4333-8333-333333333301',
       objectKey: 'assignments/SE301-HK1-2026/sub-demo-001.pdf',
       status: 'VERIFIED',
+      studentCode: 'SV2026001',
+      studentName: 'Nguyễn Minh Quân',
+      studentEmail: 'sv01@ictu.edu.vn',
     });
+    sampleSub.clientSha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+    sampleSub.serverSha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+    sampleSub.serverTimestamp = new Date(now - 3600_000).toISOString();
     sampleSub.score = 8.5;
     sampleSub.feedback = 'Thiết kế C4 rõ ràng, tách schema hợp lý.';
     this.submissions.set(sampleSub.id, sampleSub);
@@ -282,11 +302,15 @@ export class AssignmentRepository implements OnModuleInit {
       void this.db
         .query(
           `INSERT INTO assignment_schema.submission_records
-            (id, assignment_id, course_offering_id, student_id, object_key, idempotency_key,
+            (id, assignment_id, course_offering_id, student_id, student_code, student_name, student_email,
+             object_key, idempotency_key,
              status, client_sha256, server_sha256, server_timestamp, is_late, score, rubric_json, feedback, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, NOW())
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, NOW())
            ON CONFLICT (id) DO UPDATE
-           SET status = EXCLUDED.status,
+           SET student_code = COALESCE(EXCLUDED.student_code, assignment_schema.submission_records.student_code),
+               student_name = COALESCE(EXCLUDED.student_name, assignment_schema.submission_records.student_name),
+               student_email = COALESCE(EXCLUDED.student_email, assignment_schema.submission_records.student_email),
+               status = EXCLUDED.status,
                client_sha256 = EXCLUDED.client_sha256,
                server_sha256 = EXCLUDED.server_sha256,
                server_timestamp = EXCLUDED.server_timestamp,
@@ -300,6 +324,9 @@ export class AssignmentRepository implements OnModuleInit {
             sub.assignmentId,
             sub.courseOfferingId,
             sub.studentId,
+            sub.studentCode ?? null,
+            sub.studentName ?? null,
+            sub.studentEmail ?? null,
             sub.objectKey,
             sub.idempotencyKey ?? null,
             sub.status,
@@ -321,6 +348,21 @@ export class AssignmentRepository implements OnModuleInit {
   public listSubmissionsByCourse(courseOfferingId: string): SubmissionEntity[] {
     return Array.from(this.submissions.values()).filter(
       (s) => s.courseOfferingId === courseOfferingId,
+    );
+  }
+
+  public listSubmissionsByAssignment(assignmentId: string): SubmissionEntity[] {
+    return Array.from(this.submissions.values()).filter(
+      (s) => s.assignmentId === assignmentId,
+    );
+  }
+
+  public listSubmissionsByStudentAndCourse(
+    studentId: string,
+    courseOfferingId: string,
+  ): SubmissionEntity[] {
+    return Array.from(this.submissions.values()).filter(
+      (s) => s.studentId === studentId && s.courseOfferingId === courseOfferingId,
     );
   }
 

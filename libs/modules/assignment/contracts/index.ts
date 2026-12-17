@@ -39,6 +39,23 @@ export interface SubmissionReceiptDto {
   isLate: boolean;
 }
 
+export interface SubmissionDetailDto {
+  submissionId: string;
+  assignmentId: string;
+  courseOfferingId: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  email: string;
+  submittedAt: string;
+  isLate: boolean;
+  sha256Hash: string;
+  fileKey: string;
+  status: SubmissionStatus;
+  score: number | null;
+  feedback?: string;
+}
+
 export interface SubmissionReceivedEventPayload {
   submissionId: string;
   assignmentId: string;

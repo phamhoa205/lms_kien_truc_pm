@@ -19,6 +19,7 @@ import {
 import {
   AuthTokenResponseDto,
   IAM_EVENTS,
+  IIamUserDirectory,
   UserSummaryDto,
 } from '../contracts';
 import { IUserRepository, USER_REPOSITORY_TOKEN, UserAggregate } from '../domain';
@@ -31,7 +32,7 @@ interface PendingMfaChallenge {
 }
 
 @Injectable()
-export class IamAuthService {
+export class IamAuthService implements IIamUserDirectory {
   private readonly allowedDomain = process.env.ALLOWED_EMAIL_DOMAIN ?? 'ictu.edu.vn';
   private readonly mfaChallenges = new Map<string, PendingMfaChallenge>();
 
@@ -160,6 +161,11 @@ export class IamAuthService {
 
   public async getRecentAuditLogs(limit = 50): Promise<ReadonlyArray<SecurityAuditEntry>> {
     return this.auditLogger.getRecentLogs(limit);
+  }
+
+  public async findUserSummaryById(userId: string): Promise<UserSummaryDto | null> {
+    const user = await this.userRepo.findById(userId);
+    return user ? this.toUserSummary(user) : null;
   }
 
   private async completeAuthOrTriggerMfa(

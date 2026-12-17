@@ -94,6 +94,23 @@ export interface SubmissionReceipt {
   isLate: boolean;
 }
 
+export interface SubmissionDetail {
+  submissionId: string;
+  assignmentId: string;
+  courseOfferingId: string;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  email: string;
+  submittedAt: string;
+  isLate: boolean;
+  sha256Hash: string;
+  fileKey: string;
+  status: 'PENDING_UPLOAD' | 'RECEIVED' | 'VERIFIED' | 'QUARANTINED';
+  score: number | null;
+  feedback?: string;
+}
+
 export interface Gradebook {
   courseOfferingId: string;
   totalAssignments: number;
