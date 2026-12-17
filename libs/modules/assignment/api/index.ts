@@ -169,10 +169,15 @@ export class AssignmentController {
   @Roles(Role.ADMIN, Role.INSTRUCTOR)
   @ApiBearerAuth()
   @ApiOperation({
-    summary: 'Giảng viên/Admin xem toàn bộ bài nộp của sinh viên trong lớp học phần (kèm thông tin SV qua IAM contract)',
+    summary: 'Giảng viên (đúng lớp) / Admin xem toàn bộ bài nộp của sinh viên trong lớp học phần',
   })
-  public listSubmissionsByCourse(@Param('courseOfferingId') courseOfferingId: string) {
-    return this.service.listSubmissionsByCourse(courseOfferingId);
+  public listSubmissionsByCourse(
+    @Param('courseOfferingId') courseOfferingId: string,
+    @Req() req: { user: JwtUserPayload; ip?: string; headers?: Record<string, string> },
+  ) {
+    const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] ?? null;
+    return this.service.listSubmissionsByCourse(courseOfferingId, req.user, ip, userAgent);
   }
 
   @Get('assignments/:id/submissions')
@@ -180,10 +185,15 @@ export class AssignmentController {
   @Roles(Role.ADMIN, Role.INSTRUCTOR)
   @ApiBearerAuth()
   @ApiOperation({
-    summary: 'Giảng viên/Admin xem danh sách bài nộp theo bài tập (assignmentId)',
+    summary: 'Giảng viên (đúng lớp) / Admin xem danh sách bài nộp theo bài tập (assignmentId)',
   })
-  public listSubmissionsByAssignment(@Param('id') assignmentId: string) {
-    return this.service.listSubmissionsByAssignment(assignmentId);
+  public listSubmissionsByAssignment(
+    @Param('id') assignmentId: string,
+    @Req() req: { user: JwtUserPayload; ip?: string; headers?: Record<string, string> },
+  ) {
+    const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] ?? null;
+    return this.service.listSubmissionsByAssignment(assignmentId, req.user, ip, userAgent);
   }
 
   @Post('assignments')
@@ -235,13 +245,15 @@ export class AssignmentController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({
-    summary: 'Cấp Presigned GET URL xem/tải tệp bài nộp từ SeaweedFS S3 (GV/Admin hoặc chính SV chủ bài nộp)',
+    summary: 'Cấp Presigned GET URL xem/tải tệp bài nộp từ SeaweedFS S3 (GV đúng lớp/Admin hoặc chính SV chủ bài nộp)',
   })
   public getSubmissionViewUrl(
     @Param('id') submissionId: string,
-    @Req() req: { user: JwtUserPayload },
+    @Req() req: { user: JwtUserPayload; ip?: string; headers?: Record<string, string> },
   ) {
-    return this.service.getSubmissionViewUrl(submissionId, req.user);
+    const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] ?? null;
+    return this.service.getSubmissionViewUrl(submissionId, req.user, ip, userAgent);
   }
 
   @Get('submissions/:id')

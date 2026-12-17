@@ -340,6 +340,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_submissions_idempotency_key
   ON assignment_schema.submissions (idempotency_key)
   WHERE idempotency_key IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS assignment_schema.submission_records (
+  id VARCHAR(64) PRIMARY KEY,
+  assignment_id VARCHAR(64) NOT NULL,
+  course_offering_id VARCHAR(64) NOT NULL,
+  student_id VARCHAR(64) NOT NULL,
+  student_code VARCHAR(64),
+  student_name VARCHAR(255),
+  student_email VARCHAR(255),
+  object_key VARCHAR(512) NOT NULL,
+  idempotency_key VARCHAR(255),
+  status VARCHAR(32) NOT NULL DEFAULT 'PENDING_UPLOAD',
+  client_sha256 VARCHAR(128),
+  server_sha256 VARCHAR(128),
+  server_timestamp TIMESTAMPTZ,
+  is_late BOOLEAN NOT NULL DEFAULT FALSE,
+  score NUMERIC(5,2),
+  rubric_json JSONB,
+  feedback TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_submission_records_idempotency
+  ON assignment_schema.submission_records (idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+
 -- Schema-isolated DB roles (RSK-01: prevent accidental cross-schema SQL JOINs in production)
 -- Default 'unilms' superuser remains intact for local development and seed scripts.
 DO $$

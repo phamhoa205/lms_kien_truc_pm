@@ -384,6 +384,8 @@ export class AssignmentService implements OnModuleInit {
   public async getSubmissionViewUrl(
     submissionId: string,
     user: JwtUserPayload,
+    ip = '127.0.0.1',
+    userAgent: string | null = null,
   ): Promise<{
     submissionId: string;
     fileKey: string;
@@ -396,12 +398,34 @@ export class AssignmentService implements OnModuleInit {
       throw new NotFoundException(`Submission '${submissionId}' not found.`);
     }
 
-    const canView =
-      user.globalRole === Role.ADMIN ||
-      user.globalRole === Role.INSTRUCTOR ||
-      sub.studentId === user.sub;
-    if (!canView) {
-      throw new ForbiddenException('Không có quyền xem/tải tệp bài nộp này.');
+    const isAdmin = user.globalRole === Role.ADMIN;
+    const isInstructorOfCourse =
+      user.globalRole === Role.INSTRUCTOR &&
+      (user.scopes ?? []).some(
+        (s) => s.role === Role.INSTRUCTOR && s.courseOfferingId === sub.courseOfferingId,
+      );
+    const isOwner = sub.studentId === user.sub;
+
+    if (!isAdmin && !isInstructorOfCourse && !isOwner) {
+      this.metrics?.incIdorBlocked();
+      void this.auditLogger.record({
+        ip,
+        userId: user.sub,
+        userAgent,
+        endpoint: `/api/submissions/${submissionId}/view-url`,
+        method: 'GET',
+        payload: {
+          alertType: 'IDOR_SUBMISSION_FILE_READ_ATTEMPT',
+          severity: 'HIGH',
+          actorEmail: user.email,
+          actorRole: user.globalRole,
+          targetCourseOfferingId: sub.courseOfferingId,
+        },
+        status: 403,
+      });
+      throw new ForbiddenException(
+        '[Anti-IDOR] Truy cập bị từ chối: Bạn không có quyền xem/tải tệp bài nộp của lớp khác hoặc sinh viên khác.',
+      );
     }
 
     const existsOnS3 = await this.s3Storage.objectExists(sub.objectKey);
@@ -428,7 +452,27 @@ export class AssignmentService implements OnModuleInit {
     return Promise.all(subs.map((s) => this.toSubmissionDetailDto(s)));
   }
 
-  public async listSubmissionsByAssignment(assignmentId: string): Promise<SubmissionDetailDto[]> {
+  public async listSubmissionsByAssignment(
+    assignmentId: string,
+    user?: JwtUserPayload,
+    ip = '127.0.0.1',
+    userAgent: string | null = null,
+  ): Promise<SubmissionDetailDto[]> {
+    const assignment = this.repo.findAssignmentById(assignmentId);
+    if (!assignment) {
+      throw new NotFoundException(`Assignment '${assignmentId}' not found.`);
+    }
+
+    if (user) {
+      this.assertInstructorOrAdminCourseAccess(
+        assignment.courseOfferingId,
+        user,
+        `/api/assignments/${assignmentId}/submissions`,
+        ip,
+        userAgent,
+      );
+    }
+
     const subs = this.repo
       .listSubmissionsByAssignment(assignmentId)
       .filter((s) => s.status !== 'PENDING_UPLOAD')
@@ -436,12 +480,64 @@ export class AssignmentService implements OnModuleInit {
     return Promise.all(subs.map((s) => this.toSubmissionDetailDto(s)));
   }
 
-  public async listSubmissionsByCourse(courseOfferingId: string): Promise<SubmissionDetailDto[]> {
+  public async listSubmissionsByCourse(
+    courseOfferingId: string,
+    user?: JwtUserPayload,
+    ip = '127.0.0.1',
+    userAgent: string | null = null,
+  ): Promise<SubmissionDetailDto[]> {
+    if (user) {
+      this.assertInstructorOrAdminCourseAccess(
+        courseOfferingId,
+        user,
+        `/api/assignments/course/${courseOfferingId}/submissions`,
+        ip,
+        userAgent,
+      );
+    }
+
     const subs = this.repo
       .listSubmissionsByCourse(courseOfferingId)
       .filter((s) => s.status !== 'PENDING_UPLOAD')
       .sort((a, b) => this.submissionTimeMs(b) - this.submissionTimeMs(a));
     return Promise.all(subs.map((s) => this.toSubmissionDetailDto(s)));
+  }
+
+  private assertInstructorOrAdminCourseAccess(
+    courseOfferingId: string,
+    user: JwtUserPayload,
+    endpoint: string,
+    ip: string,
+    userAgent: string | null,
+  ): void {
+    const isAdmin = user.globalRole === Role.ADMIN;
+    const isInstructorOfCourse =
+      user.globalRole === Role.INSTRUCTOR &&
+      (user.scopes ?? []).some(
+        (s) => s.role === Role.INSTRUCTOR && s.courseOfferingId === courseOfferingId,
+      );
+
+    if (!isAdmin && !isInstructorOfCourse) {
+      this.metrics?.incIdorBlocked();
+      void this.auditLogger.record({
+        ip,
+        userId: user.sub,
+        userAgent,
+        endpoint,
+        method: 'GET',
+        payload: {
+          alertType: 'IDOR_INSTRUCTOR_CROSS_COURSE_SUBMISSIONS',
+          severity: 'HIGH',
+          actorEmail: user.email,
+          actorRole: user.globalRole,
+          targetCourseOfferingId: courseOfferingId,
+        },
+        status: 403,
+      });
+      throw new ForbiddenException(
+        `[Anti-IDOR] Truy cập bị từ chối: Bạn không có quyền Giảng viên phụ trách lớp '${courseOfferingId}'.`,
+      );
+    }
   }
 
   private submissionTimeMs(s: SubmissionEntity): number {

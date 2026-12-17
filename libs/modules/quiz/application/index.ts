@@ -264,6 +264,7 @@ export class QuizService {
       recoveredFromRedis: Boolean(cachedHash.answersJson),
       answers: recoveredAnswers,
       remainingSeconds,
+      lastSavedAt: cachedHash.updatedAt ?? null,
       serverTimestamp: new Date(now).toISOString(),
       questions: attempt.questions,
     };
