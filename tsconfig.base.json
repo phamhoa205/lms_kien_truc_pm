@@ -2,9 +2,8 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "CommonJS",
-    "lib": [
-      "ES2022"
-    ],
+    "moduleResolution": "node",
+    "lib": ["ES2022"],
     "strict": true,
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
@@ -17,27 +16,13 @@
     "sourceMap": true,
     "baseUrl": ".",
     "paths": {
-      "@unilms/building-blocks/*": [
-        "./libs/building-blocks/*"
-      ],
-      "@unilms/iam/*": [
-        "./libs/modules/iam/*"
-      ],
-      "@unilms/course/*": [
-        "./libs/modules/course/*"
-      ],
-      "@unilms/assignment/*": [
-        "./libs/modules/assignment/*"
-      ],
-      "@unilms/quiz/*": [
-        "./libs/modules/quiz/*"
-      ],
-      "@unilms/forum/*": [
-        "./libs/modules/forum/*"
-      ],
-      "@unilms/notification/*": [
-        "./libs/modules/notification/*"
-      ]
+      "@unilms/building-blocks/*": ["libs/building-blocks/*"],
+      "@unilms/iam/*": ["libs/modules/iam/*"],
+      "@unilms/course/*": ["libs/modules/course/*"],
+      "@unilms/assignment/*": ["libs/modules/assignment/*"],
+      "@unilms/quiz/*": ["libs/modules/quiz/*"],
+      "@unilms/forum/*": ["libs/modules/forum/*"],
+      "@unilms/notification/*": ["libs/modules/notification/*"]
     }
   }
 }
