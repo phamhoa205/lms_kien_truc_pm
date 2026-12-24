@@ -19,6 +19,7 @@ import {
   Role,
   SecurityAuditEntry,
 } from '@unilms/building-blocks/security';
+import { EMAIL_ADAPTER_TOKEN, IEmailAdapter } from '@unilms/notification/contracts';
 import {
   AuthTokenResponseDto,
   IAM_EVENTS,
@@ -59,6 +60,9 @@ export class IamAuthService implements IIamUserDirectory {
     @Optional()
     @Inject(GOOGLE_AUTH_ADAPTER_TOKEN)
     private readonly googleAuthAdapter?: IGoogleAuthAdapter,
+    @Optional()
+    @Inject(EMAIL_ADAPTER_TOKEN)
+    private readonly emailAdapter?: IEmailAdapter,
   ) {}
 
   public async login(email: string, password: string): Promise<AuthTokenResponseDto> {
@@ -333,10 +337,38 @@ export class IamAuthService implements IIamUserDirectory {
       this.mfaChallenges.set(challengeId, challengeRecord);
       await this.redis?.setJson(`iam:mfa:${challengeId}`, challengeRecord, 300);
 
+      const smtpConfigured = Boolean((process.env.SMTP_HOST ?? '').trim());
+      let otpSentViaEmail = false;
+
+      if (smtpConfigured && this.emailAdapter) {
+        const emailRes = await this.emailAdapter.sendMail({
+          to: user.email,
+          subject: '[UniLMS] Mã xác thực MFA OTP 6 chữ số',
+          text: `Xin chào ${user.fullName},\n\nMã OTP xác thực đăng nhập UniLMS của bạn là: ${otpCode}\nMã có hiệu lực trong 5 phút.`,
+          html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1e293b">
+            <h3 style="color:#1E62B5;margin-bottom:8px">UniLMS — Mã xác thực bảo mật MFA</h3>
+            <p>Xin chào <strong>${user.fullName}</strong>,</p>
+            <p>Mã OTP 6 chữ số của bạn là: <strong style="font-size:20px;letter-spacing:3px;color:#1E62B5">${otpCode}</strong></p>
+            <p style="font-size:12px;color:#64748b">Mã có hiệu lực trong 5 phút. Không chia sẻ mã này cho bất kỳ ai.</p>
+          </div>`,
+        });
+        otpSentViaEmail = emailRes.sent;
+      }
+
+      const demoPreviewFlag = (process.env.MFA_DEMO_PREVIEW ?? '').trim().toLowerCase();
+      const showDemoOtp =
+        demoPreviewFlag === 'true'
+          ? true
+          : demoPreviewFlag === 'false'
+            ? false
+            : process.env.NODE_ENV !== 'production' || !smtpConfigured;
+
       return {
         requiresMfa: true,
         mfaChallengeId: challengeId,
-        devOtpPreview: process.env.NODE_ENV === 'production' ? undefined : otpCode,
+        devOtp: showDemoOtp ? otpCode : undefined,
+        devOtpPreview: showDemoOtp ? otpCode : undefined,
+        otpSentViaEmail,
         user: this.toUserSummary(user),
       };
     }

@@ -16,6 +16,8 @@ services:
         value: memory
       - key: ALLOWED_EMAIL_DOMAIN
         value: ictu.edu.vn
+      - key: MFA_DEMO_PREVIEW
+        value: "true"
       - key: CORS_ORIGINS
         value: https://lms-kien-truc-pm.vercel.app
       - key: DATABASE_URL

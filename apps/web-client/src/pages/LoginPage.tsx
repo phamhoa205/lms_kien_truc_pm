@@ -61,10 +61,17 @@ export function LoginPage({
     (data: AuthResponse) => {
       const mfaNeeded = Boolean(data.requiresMfa || (data as { mfaRequired?: boolean }).mfaRequired);
       if (mfaNeeded && data.mfaChallengeId) {
+        const otpHint = data.devOtp ?? data.devOtpPreview ?? null;
         setMfaChallengeId(data.mfaChallengeId);
-        setDevOtpPreview(data.devOtpPreview ?? null);
-        if (data.devOtpPreview) setOtpCode(data.devOtpPreview);
-        onToast('info', 'Yêu cầu xác thực MFA', 'Vui lòng nhập mã OTP 6 chữ số để tiếp tục.');
+        setDevOtpPreview(otpHint);
+        if (otpHint) setOtpCode(otpHint);
+        onToast(
+          'info',
+          'Yêu cầu xác thực MFA',
+          otpHint
+            ? 'Đã hiển thị mã OTP thử nghiệm cho Demo.'
+            : 'Mã OTP 6 chữ số đã được gửi tới email của bạn.',
+        );
         return;
       }
       if (data.accessToken && data.user) {
@@ -242,10 +249,14 @@ export function LoginPage({
                   <p className="mt-0.5">
                     Nhập mã OTP 6 chữ số dành cho tài khoản Giảng viên/Quản trị viên.
                   </p>
-                  {devOtpPreview && (
-                    <div className="mt-1.5 font-mono text-sm font-bold text-slate-900">
-                      Mã OTP (Dev Preview): {devOtpPreview}
+                  {devOtpPreview ? (
+                    <div className="mt-1.5 rounded border border-[#1E62B5]/30 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-[#1E62B5]">
+                      [Mã OTP thử nghiệm cho Demo]: {devOtpPreview}
                     </div>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-slate-600">
+                      Mã OTP 6 chữ số đã được gửi tới email của tài khoản. Vui lòng kiểm tra hộp thư đến.
+                    </p>
                   )}
                 </div>
               </div>

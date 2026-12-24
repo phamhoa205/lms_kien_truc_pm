@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Global,
   Module,
   Param,
   Patch,
@@ -38,6 +39,7 @@ export class NotificationController {
   }
 }
 
+@Global()
 @Module({
   controllers: [NotificationController],
   providers: [
@@ -48,6 +50,6 @@ export class NotificationController {
       useClass: SmtpEmailAdapter,
     },
   ],
-  exports: [NotificationService],
+  exports: [NotificationService, EMAIL_ADAPTER_TOKEN],
 })
 export class NotificationModule {}

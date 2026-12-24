@@ -20,7 +20,9 @@ export interface AuthResponse {
   requiresMfa: boolean;
   accessToken?: string;
   mfaChallengeId?: string;
+  devOtp?: string;
   devOtpPreview?: string;
+  otpSentViaEmail?: boolean;
   user?: UserProfile;
 }
 

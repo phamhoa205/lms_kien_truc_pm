@@ -14,8 +14,11 @@ export interface AuthTokenResponseDto {
   requiresMfa: boolean;
   accessToken?: string;
   mfaChallengeId?: string;
-  /** Provided in dev/demo mode so testers can complete the 6-digit OTP challenge */
+  /** Provided when MFA_DEMO_PREVIEW=true or SMTP_HOST is not configured */
+  devOtp?: string;
+  /** Alias kept for backwards compatibility */
   devOtpPreview?: string;
+  otpSentViaEmail?: boolean;
   user?: UserSummaryDto;
 }
 
