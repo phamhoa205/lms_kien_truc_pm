@@ -939,7 +939,7 @@ export function CourseDetailPage({
                       </span>
                     </div>
                   </div>
-                  <p className="text-sm text-slate-600">{a.instructions}</p>
+                  <p className="whitespace-pre-wrap break-words text-sm text-slate-600">{a.instructions}</p>
                   <div className="text-xs text-slate-500">
                     Hạn nộp: <strong className="text-slate-700">{new Date(a.softDeadline).toLocaleString('vi-VN')}</strong> · Hạn đóng:{' '}
                     <strong className="text-slate-700">{new Date(a.hardDeadline).toLocaleString('vi-VN')}</strong> · Định dạng:{' '}
@@ -1713,7 +1713,7 @@ export function CourseDetailPage({
                     </button>
                   </div>
                 </div>
-                <p className="text-sm text-slate-700">{t.body}</p>
+                <p className="whitespace-pre-wrap break-words text-sm text-slate-700">{t.body}</p>
                 {t.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1">
                     {t.tags.map((tg) => (
@@ -1731,7 +1731,7 @@ export function CourseDetailPage({
                   {t.replies.map((r) => (
                     <div key={r.id} className="rounded bg-[#F8FAFC] p-2.5 text-xs">
                       <span className="font-semibold text-slate-900">{r.authorName}: </span>
-                      <span className="text-slate-700">{r.body}</span>
+                      <span className="whitespace-pre-wrap break-words text-slate-700">{r.body}</span>
                     </div>
                   ))}
                   <div className="flex gap-2">
