@@ -1,31 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GraduationCap, KeyRound, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { AuthResponse, UserProfile } from '../types';
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient: (config: {
-            client_id: string;
-            scope: string;
-            prompt?: string;
-            callback: (response: {
-              access_token?: string;
-              error?: string;
-              error_description?: string;
-            }) => void;
-            error_callback?: (error: { type?: string; message?: string }) => void;
-          }) => {
-            requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
-          };
-        };
-      };
-    };
-  }
-}
 
 const GOOGLE_CLIENT_ID = (
   (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? ''
@@ -79,8 +55,7 @@ export function LoginPage({
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
-  const [googleReady, setGoogleReady] = useState(false);
-  const [googleScriptError, setGoogleScriptError] = useState(false);
+  const handledOAuthHashRef = useRef(false);
 
   const handleAuthResponse = useCallback(
     (data: AuthResponse) => {
@@ -124,48 +99,35 @@ export function LoginPage({
   );
 
   useEffect(() => {
-    if (!GOOGLE_CLIENT_ID) return;
+    if (handledOAuthHashRef.current) return;
+    const rawHash = window.location.hash;
+    if (!rawHash || rawHash.length <= 1) return;
 
-    if (window.google?.accounts?.oauth2) {
-      setGoogleReady(true);
+    const hashParams = new URLSearchParams(rawHash.slice(1));
+    const accessToken = hashParams.get('access_token');
+    const oauthError = hashParams.get('error');
+    const oauthErrorDesc = hashParams.get('error_description');
+
+    if (!accessToken && !oauthError) return;
+    handledOAuthHashRef.current = true;
+
+    // Clean OAuth fragment from address bar immediately
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+
+    if (oauthError) {
+      const msg =
+        oauthError === 'access_denied'
+          ? 'Bạn đã hủy đăng nhập Google hoặc tài khoản chưa được cấp quyền truy cập.'
+          : oauthErrorDesc || `Google OAuth lỗi: ${oauthError}`;
+      setGoogleError(msg);
+      onToast('error', 'Đăng nhập Google thất bại', msg);
       return;
     }
 
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://accounts.google.com/gsi/client"]',
-    );
-    const onLoad = () => {
-      if (window.google?.accounts?.oauth2) {
-        setGoogleReady(true);
-        setGoogleScriptError(false);
-      }
-    };
-    const onError = () => {
-      setGoogleScriptError(true);
-    };
-
-    if (existing) {
-      existing.addEventListener('load', onLoad);
-      existing.addEventListener('error', onError);
-      return () => {
-        existing.removeEventListener('load', onLoad);
-        existing.removeEventListener('error', onError);
-      };
+    if (accessToken) {
+      void handleGoogleAccessToken(accessToken);
     }
-
-    const script = document.createElement('script');
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.addEventListener('load', onLoad);
-    script.addEventListener('error', onError);
-    document.head.appendChild(script);
-
-    return () => {
-      script.removeEventListener('load', onLoad);
-      script.removeEventListener('error', onError);
-    };
-  }, []);
+  }, [handleGoogleAccessToken, onToast]);
 
   const handleGoogleButtonClick = () => {
     setGoogleError(null);
@@ -173,45 +135,16 @@ export function LoginPage({
       setGoogleError('Chưa cấu hình biến môi trường VITE_GOOGLE_CLIENT_ID.');
       return;
     }
-    const oauth2 = window.google?.accounts?.oauth2;
-    if (!oauth2) {
-      setGoogleError('Không thể tải Google Identity Services. Vui lòng kiểm tra kết nối mạng.');
-      return;
-    }
 
     setGoogleLoading(true);
-    const tokenClient = oauth2.initTokenClient({
+    const params = new URLSearchParams({
       client_id: GOOGLE_CLIENT_ID,
+      redirect_uri: window.location.origin,
+      response_type: 'token',
       scope: 'openid email profile',
       prompt: 'select_account',
-      callback: (response) => {
-        if (response.error) {
-          const msg = response.error_description || `Google OAuth lỗi: ${response.error}`;
-          setGoogleLoading(false);
-          setGoogleError(msg);
-          onToast('error', 'Đăng nhập Google thất bại', msg);
-          return;
-        }
-        if (response.access_token) {
-          void handleGoogleAccessToken(response.access_token);
-        } else {
-          setGoogleLoading(false);
-          setGoogleError('Không nhận được mã xác thực (access_token) từ Google.');
-        }
-      },
-      error_callback: (err) => {
-        setGoogleLoading(false);
-        const msg =
-          err.type === 'popup_closed'
-            ? 'Bạn đã đóng cửa sổ chọn tài khoản Google trước khi hoàn tất.'
-            : err.type === 'popup_failed_to_open'
-              ? 'Trình duyệt đã chặn cửa sổ bật lên (popup) của Google. Vui lòng cho phép popup và thử lại.'
-              : err.message || 'Không thể mở cửa sổ đăng nhập Google.';
-        setGoogleError(msg);
-      },
     });
-
-    tokenClient.requestAccessToken({ prompt: 'select_account' });
+    window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
@@ -408,22 +341,17 @@ export function LoginPage({
                   <>
                     <button
                       type="button"
-                      disabled={loading || googleLoading || (!googleReady && !googleScriptError)}
+                      disabled={loading || googleLoading}
                       onClick={handleGoogleButtonClick}
                       className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <GoogleLogoSvg />
-                      <span>{googleLoading ? 'Đang xác thực Google...' : 'Google'}</span>
+                      <span>{googleLoading ? 'Đang chuyển hướng Google...' : 'Google'}</span>
                     </button>
                     {googleError && (
                       <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
                         <span className="font-semibold">Lỗi đăng nhập Google:</span> {googleError}
                       </div>
-                    )}
-                    {googleScriptError && (
-                      <p className="text-center text-[11px] text-slate-500">
-                        Không tải được Google Sign-In (đang ngoại tuyến) — vui lòng dùng form ICTU hoặc tài khoản mẫu bên dưới.
-                      </p>
                     )}
                   </>
                 ) : (
