@@ -19,12 +19,12 @@ unilms-workspace/
 │   ├── building-blocks/         # Shared Kernel: domain, event-bus (Memory/RabbitMQ), cache (Redis 7),
 │   │                            # database (pg), storage (S3 Presigned PUT/SHA-256), resilience, security (JWT/RBAC/Audit)
 │   └── modules/                 # 6 Bounded Contexts (mỗi module đủ: contracts, domain, application, infrastructure, api)
-│       ├── iam/                 # iam_schema — JWT @ictu.edu.vn, SSO Mock, MFA OTP 6 số, Scoped RBAC, SecurityAuditLogs
+│       ├── iam/                 # iam_schema — JWT @ictu.edu.vn, Google OAuth 2.0 (Adapter ACL), MFA OTP 6 số, system_configs, AuditLogs
 │       ├── course/              # course_schema — Composite Tree, Tiến độ & Tiên quyết, Redis Cache-Aside (X-Cache)
 │       ├── assignment/          # assignment_schema — 16 bước Presigned URL + RabbitMQ + SHA-256 Worker + Anti-IDOR + Rubric
-│       ├── quiz/                # quiz_schema — Trộn đề Strategy, Redis Write-Behind Autosave/Resume, Cron 30s Auto-submit
+│       ├── quiz/                # quiz_schema — Trộn đề Strategy (giữ thứ tự A-B-C-D), Redis Write-Behind Autosave/Resume, Cron 30s
 │       ├── forum/               # forum_schema — Thảo luận, lọc tag, bình chọn, ghim bài, ForumRepliedEvent
-│       └── notification/        # notification_schema — Consumer sự kiện đa module + Cron nhắc hạn nộp 24h/2h
+│       └── notification/        # notification_schema — Consumer sự kiện đa module + Cron nhắc hạn nộp 24h/2h + SmtpEmailAdapter (Mailpit)
 ├── scripts/
 │   └── seed.ts                  # Nạp dữ liệu mẫu 6 PostgreSQL schemas + tạo bucket S3 & CORS
 ├── tests/
@@ -34,7 +34,8 @@ unilms-workspace/
 │   └── load/                    # k6-submission-spike.js & load-test.ts (Node.js P50/P95/TPS)
 └── deploy/
     ├── Dockerfile               # Multi-stage build Backend
-    ├── docker-compose.yml       # PostgreSQL 16, Redis 7, RabbitMQ 3.13 Management, SeaweedFS S3 (:9000)
+    ├── docker-compose.yml       # PostgreSQL 16, Redis 7, RabbitMQ 3.13, SeaweedFS S3 (:9000), Mailpit (:8025), Prometheus (:9090), Grafana (:3001)
+    ├── monitoring/              # Prometheus scrape config & Grafana auto-provisioning dashboard ("UniLMS — Observability & NFR Monitor")
     ├── postgres/init-schemas.sql
     ├── rabbitmq/                # Persistent Queue & Dead-Letter Queue (unilms.dlx / unilms.dlq)
     ├── seaweedfs/s3.json        # Quyền truy cập S3 cổng 9000
@@ -65,6 +66,24 @@ Các biến môi trường chính trong `.env`:
 | `RABBITMQ_URL` | `amqp://unilms:unilms_rabbit_secret@localhost:5672/unilms` | RabbitMQ 3.13 Management UI (`:15672`) |
 | `MINIO_ENDPOINT` | `http://localhost:9000` | SeaweedFS S3-compatible endpoint |
 | `MINIO_BUCKET` | `unilms-files` | Bucket lưu bài nộp & học liệu (CORS bật `PUT`) |
+| `GOOGLE_CLIENT_ID` | *(tùy chọn)* | Client ID cho Google OAuth 2.0 / OIDC (Adapter ACL) |
+| `GOOGLE_ALLOWED_DOMAINS` | `ictu.edu.vn` | Danh sách domain được phép đăng nhập Google |
+| `MFA_DEMO_PREVIEW` | `true` | Hiển thị mã OTP thử nghiệm cho Demo khi chưa nối SMTP thật |
+| `SMTP_HOST` / `SMTP_PORT` | `localhost` / `1025` | Mailpit SMTP cục bộ (bỏ trống trên Cloud để tự fallback an toàn) |
+
+### Bảng Cổng Dịch vụ Cục bộ (Docker Compose)
+
+| Dịch vụ | Cổng / URL | Ghi chú |
+| :--- | :--- | :--- |
+| **Web Client (React SPA)** | `http://localhost:5173` | Giao diện Academic LMS + Google OAuth 2.0 + Admin Configs |
+| **API Monolith (Fastify)** | `http://localhost:3000` | Swagger `/api/docs`, Health `/api/health`, Metrics `/api/metrics` |
+| **PostgreSQL 16** | `localhost:5432` | 6 schemas cô lập (`iam_schema.system_configs`, `security_audit_logs` bất biến) |
+| **Redis 7 (AOF 1s)** | `localhost:6379` | Cache-Aside + Write-Behind phòng thi |
+| **RabbitMQ Management** | `http://localhost:15672` | Tài khoản `unilms` / `unilms_rabbit_secret` |
+| **SeaweedFS S3** | `http://localhost:9000` | Bucket `unilms-files` (Presigned PUT/GET trực tiếp) |
+| **Mailpit Web UI / SMTP** | `http://localhost:8025` (`:1025`) | Xem email gửi ra từ `SmtpEmailAdapter` (OTP, nhắc hạn, điểm, test email) |
+| **Prometheus UI** | `http://localhost:9090` | Tự scrape `/api/metrics` mỗi 5 giây |
+| **Grafana Dashboard** | `http://localhost:3001` | Auto-provision Dashboard *"UniLMS — Observability & NFR Monitor"* (`admin`/`admin` hoặc Viewer ẩn danh) |
 
 ---
 
@@ -131,8 +150,9 @@ Tất cả tài khoản đều hỗ trợ đăng nhập bằng **Email + Mật k
 5. **Bước 5 — Kiểm chứng Tự động (Kiến trúc, Unit Coverage, Tải & Tách Microservice Pha 2)**:
    Chạy trực tiếp trên Terminal tại thư mục `unilms-workspace/`:
    ```bash
-   npm run test:arch                 # 0 phụ thuộc vòng, 0 vi phạm ranh giới 6 module
-   npm run test:unit -- --coverage   # Bộ Unit Test Jest (Coverage >= 75% Domain/Application)
+   npm run test:arch                 # 0 phụ thuộc vòng, 0 vi phạm (117 modules, 266 dependencies)
+   npm run test:unit -- --coverage   # 4 suites, 20 tests PASS (83.33% Stmts, 84.74% Lines >= 80%)
+   npm run build                     # Biên dịch toàn bộ api-monolith + web-client
    npm run build:quiz-service        # Chứng minh biên dịch độc lập apps/quiz-service Pha 2
-   npm run test:load                 # Test tải Node.js (P50/P95 < 1.0s, 0% lỗi 5xx)
+   npm run test:load                 # Test tải Node.js (hỗ trợ LOAD_BASE_URL, P50/P95 < 1.0s, 0% 5xx)
    ```

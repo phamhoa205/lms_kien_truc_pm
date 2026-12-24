@@ -323,7 +323,106 @@ describe('IAM, Forum, Notification & Resilience Unit Tests', () => {
     });
     expect(sendRes.sent).toBe(false);
     expect(sendRes.skipped).toBe(true);
+
+    // Validation edge cases in SystemConfigService
+    expect((await cfgService.listConfigs()).length).toBeGreaterThanOrEqual(9);
+    await expect(cfgService.updateConfigs([], adminActor)).rejects.toThrow();
+    await expect(
+      cfgService.updateConfigs([{ configKey: 'unknown_key', configValue: '1' }], adminActor),
+    ).rejects.toThrow();
+    await expect(
+      cfgService.updateConfigs([{ configKey: 'max_upload_size_mb', configValue: '999' }], adminActor),
+    ).rejects.toThrow();
+    await expect(
+      cfgService.updateConfigs([{ configKey: 'reminder_hours_before', configValue: '-5' }], adminActor),
+    ).rejects.toThrow();
+    await expect(
+      cfgService.updateConfigs([{ configKey: 'allowed_file_extensions', configValue: 'pdf' }], adminActor),
+    ).rejects.toThrow();
+    await expect(
+      cfgService.updateConfigs([{ configKey: 'smtp_enabled', configValue: 'yes' }], adminActor),
+    ).rejects.toThrow();
+
+    // GoogleAuthAdapter accessToken missing GOOGLE_CLIENT_ID -> 503
+    const prevGoogleId = process.env.GOOGLE_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_ID;
+    const rawGoogle = new GoogleAuthAdapter();
+    await expect(rawGoogle.verifyAccessToken('fake-access')).rejects.toThrow(/GOOGLE_CLIENT_ID/);
+    if (prevGoogleId !== undefined) process.env.GOOGLE_CLIENT_ID = prevGoogleId;
+
+    // Google accessToken flow + MFA OTP sent via IEmailAdapter when SMTP_HOST is set
+    const mockEmailAdapter = {
+      sendMail: jest.fn(async () => ({ sent: true, messageId: 'msg-otp-1' })),
+    };
+    const accessTokenAdapter: IGoogleAuthAdapter = {
+      verifyIdToken: jest.fn(),
+      verifyAccessToken: jest.fn(async () => ({
+        sub: 'google-sub-gv1',
+        email: 'gv.nguyenvana@ictu.edu.vn',
+        name: 'TS. Nguyễn Văn A',
+        emailVerified: true,
+      })),
+    };
+    const iamRepo = new InMemoryUserRepository();
+    const iamJwt = new JwtService({ secret: 'unit-test-secret' });
+    const iamBus = new InMemoryEventBus();
+    const iamSvc = new IamAuthService(
+      iamRepo,
+      iamJwt,
+      iamBus,
+      audit,
+      undefined,
+      accessTokenAdapter,
+      mockEmailAdapter,
+    );
+
+    process.env.SMTP_HOST = 'localhost';
+    const prevPreview = process.env.MFA_DEMO_PREVIEW;
+    process.env.MFA_DEMO_PREVIEW = 'true';
+    const gvGoogle = await iamSvc.loginWithGoogle({ accessToken: 'valid-access-token' });
+    expect(gvGoogle.requiresMfa).toBe(true);
+    expect(gvGoogle.otpSentViaEmail).toBe(true);
+    expect(gvGoogle.devOtp).toHaveLength(6);
+    expect(mockEmailAdapter.sendMail).toHaveBeenCalled();
+
+    // Missing both tokens -> BadRequestException
+    await expect(iamSvc.loginWithGoogle({})).rejects.toThrow();
+    expect((await iamSvc.listUsers()).length).toBeGreaterThanOrEqual(5);
+    expect(await iamSvc.getProfile('11111111-1111-4111-8111-111111111101')).toBeTruthy();
+    expect(await iamSvc.findUserSummaryById('11111111-1111-4111-8111-111111111101')).toBeTruthy();
+
+    // NotificationService sendTestEmail + event email dispatch via IEmailAdapter
+    const notifBus = new InMemoryEventBus();
+    const dbMock = { isAvailable: () => false } as unknown as DatabaseService;
+    const notifSvc = new NotificationService(
+      new NotificationRepository(dbMock),
+      notifBus,
+      mockEmailAdapter,
+      iamSvc,
+    );
+    await notifSvc.onModuleInit();
+    const testMailRes = await notifSvc.sendTestEmail('sv01@ictu.edu.vn', 'admin@ictu.edu.vn');
+    expect(testMailRes.sent).toBe(true);
+
+    await notifBus.publish({
+      eventId: 'ev-score',
+      eventName: ASSIGNMENT_EVENTS.SCORE_PUBLISHED,
+      aggregateId: 'sub-1',
+      occurredAt: new Date().toISOString(),
+      payload: {
+        submissionId: 'sub-1',
+        assignmentId: 'a-1',
+        courseOfferingId: 'SE301-HK1-2026',
+        studentId: '33333333-3333-4333-8333-333333333301',
+        score: 9.5,
+      },
+    });
+    expect(mockEmailAdapter.sendMail).toHaveBeenCalledTimes(3);
+
+    if (prevPreview !== undefined) process.env.MFA_DEMO_PREVIEW = prevPreview;
+    else delete process.env.MFA_DEMO_PREVIEW;
     if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
+    else delete process.env.SMTP_HOST;
   });
 
   it('should open CircuitBreaker after failure threshold', async () => {

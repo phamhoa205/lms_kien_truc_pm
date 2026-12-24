@@ -724,6 +724,24 @@ export function AdminDashboard({
               Prometheus Metrics (/api/metrics)
             </a>
             <a
+              href={(import.meta.env.VITE_PROMETHEUS_URL as string | undefined) || 'http://localhost:9090'}
+              target="_blank"
+              rel="noreferrer"
+              title="Mở Prometheus UI cục bộ (Docker :9090)"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-[#F8FAFC]"
+            >
+              Prometheus (:9090)
+            </a>
+            <a
+              href={(import.meta.env.VITE_GRAFANA_URL as string | undefined) || 'http://localhost:3001'}
+              target="_blank"
+              rel="noreferrer"
+              title="Mở Grafana Dashboard cục bộ (Docker :3001 — admin/admin)"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-[#F8FAFC]"
+            >
+              Grafana (:3001)
+            </a>
+            <a
               href="/api/docs"
               target="_blank"
               rel="noreferrer"

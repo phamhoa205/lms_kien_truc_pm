@@ -1,5 +1,7 @@
 import { RedisCacheService } from '@unilms/building-blocks/cache';
 import { InMemoryEventBus } from '@unilms/building-blocks/event-bus';
+import { JwtUserPayload, Role } from '@unilms/building-blocks/security';
+import { S3StorageService } from '@unilms/building-blocks/storage';
 import { CourseService } from '@unilms/course/application';
 import { CourseSectionComposite, LessonLeaf } from '@unilms/course/domain';
 import { CourseRepository } from '@unilms/course/infrastructure';
@@ -112,5 +114,98 @@ describe('Course Domain & Application (Composite Tree, Cache-Aside, Prerequisite
     expect(service.listSemesters().length).toBeGreaterThanOrEqual(3);
     expect(service.deleteSemester('HK3-2026').deleted).toBe(true);
     expect(service.getStats().totalCourseOfferings).toBeGreaterThanOrEqual(4);
+  });
+
+  it('should support section/lesson update & delete, lesson upload presigned URL, and view-url with prerequisite check', async () => {
+    const s3Mock = {
+      getPresignedPutUrl: jest.fn(
+        async (key: string) => `http://localhost:9000/unilms-files/${key}?sig=put`,
+      ),
+      getPresignedGetUrl: jest.fn(
+        async (key: string) => `http://localhost:9000/unilms-files/${key}?sig=get`,
+      ),
+      objectExists: jest.fn(async () => true),
+    } as unknown as S3StorageService;
+
+    const repo = new CourseRepository();
+    const svc = new CourseService(repo, cache, bus, undefined, s3Mock);
+
+    const adminUser: JwtUserPayload = {
+      sub: 'admin-1',
+      email: 'admin@ictu.edu.vn',
+      fullName: 'Admin',
+      globalRole: Role.ADMIN,
+      mfaVerified: true,
+      scopes: [],
+    };
+    const otherInstructor: JwtUserPayload = {
+      sub: 'gv-other',
+      email: 'gv.other@ictu.edu.vn',
+      fullName: 'Other GV',
+      globalRole: Role.INSTRUCTOR,
+      mfaVerified: false,
+      scopes: [{ role: Role.INSTRUCTOR, semesterId: 'HK1-2026', courseOfferingId: 'DB202-HK1-2026' }],
+    };
+
+    // Presigned upload URL validation & generation
+    await expect(
+      svc.requestLessonUploadPresignedUrl('SE301-HK1-2026', {
+        fileName: 'malware.exe',
+        contentType: 'application/octet-stream',
+        fileSizeBytes: 1024,
+      }),
+    ).rejects.toThrow();
+
+    const uploadRes = await svc.requestLessonUploadPresignedUrl('SE301-HK1-2026', {
+      fileName: 'chuong-3.pdf',
+      contentType: 'application/pdf',
+      fileSizeBytes: 2048,
+    });
+    expect(uploadRes.uploadUrl).toContain('sig=put');
+
+    // Section & Lesson CRUD + unauthorized instructor blocked
+    const sec = await svc.createSection('SE301-HK1-2026', 'Tuần 4', 4);
+    await expect(
+      svc.updateSection('SE301-HK1-2026', sec.id, 'Hack', otherInstructor),
+    ).rejects.toThrow();
+
+    const updatedSec = await svc.updateSection(
+      'SE301-HK1-2026',
+      sec.id,
+      'Tuần 4 (Cập nhật)',
+      adminUser,
+    );
+    expect(updatedSec.title).toBe('Tuần 4 (Cập nhật)');
+
+    const les = await svc.addLesson('SE301-HK1-2026', sec.id, {
+      title: 'Bài 4.1',
+      resourceType: 'PDF',
+      resourceUrl: uploadRes.resourceUrl,
+      orderIndex: 1,
+    });
+    const updatedLes = await svc.updateLesson(
+      'SE301-HK1-2026',
+      les.id,
+      { title: 'Bài 4.1 (V2)' },
+      adminUser,
+    );
+    expect(updatedLes.title).toBe('Bài 4.1 (V2)');
+
+    // Lesson view-url: S3 Presigned GET for PDF, prerequisite enforced for student
+    const viewS3 = await svc.getLessonViewUrl('sv-1', 'SE301-HK1-2026', les.id, Role.STUDENT);
+    expect(viewS3.url).toContain('sig=get');
+    await expect(
+      svc.getLessonViewUrl('sv-1', 'SE301-HK1-2026', 'les-se301-2', Role.STUDENT),
+    ).rejects.toThrow(/tiên quyết/);
+
+    // Delete lesson & section
+    expect((await svc.deleteLesson('SE301-HK1-2026', les.id, adminUser)).deleted).toBe(true);
+    expect((await svc.deleteSection('SE301-HK1-2026', sec.id, adminUser)).deleted).toBe(true);
+
+    // Composite removeLesson edge case
+    const comp = new CourseSectionComposite('s-x', 'SE301-HK1-2026', 'Test', 1);
+    comp.addLesson(new LessonLeaf('l-x', 's-x', 'L1', 'PDF', 'a.pdf', 1, null));
+    expect(comp.removeLesson('l-x')).toBe(true);
+    expect(comp.removeLesson('missing')).toBe(false);
   });
 });

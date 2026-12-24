@@ -1,6 +1,10 @@
 import { performance } from 'node:perf_hooks';
 
-const BASE_URL = (process.env.API_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
+const BASE_URL = (
+  process.env.LOAD_BASE_URL ??
+  process.env.API_BASE_URL ??
+  'http://127.0.0.1:3000'
+).replace(/\/$/, '');
 const CONCURRENCY = Number(process.env.LOAD_CONCURRENCY ?? 15);
 const TOTAL_REQUESTS_PER_SCENARIO = Number(process.env.LOAD_REQUESTS ?? 45);
 

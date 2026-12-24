@@ -109,7 +109,7 @@
   - `libs/building-blocks/observability/metrics.service.ts` (**L13–L82**) & `apps/api-monolith/src/metrics.controller.ts` (**L10–L17**): endpoint **`GET /api/metrics`** chuẩn Prometheus exposition format trả các bộ đếm thực tế (`unilms_http_requests_total`, `unilms_http_errors_5xx_total`, `unilms_cache_hits_total`, `unilms_cache_misses_total`, `unilms_submissions_verified_total`, `unilms_idor_blocked_total`).
   - `apps/api-monolith/src/health.controller.ts`: `GET /api/health` (**L37–L69** Self-Test thực tế PostgreSQL, Redis, RabbitMQ, SeaweedFS S3 kèm `latencyMs`) và `GET /api/health/ready` (**L71–L83** Readiness Probe).
   - Rủi ro **R3 (Bảng 4.4)**: Redis 7 trong `deploy/docker-compose.yml` đã bật `--appendonly yes --appendfsync everysec`.
-- **(b) Frontend:** `apps/web-client/src/pages/AdminDashboard.tsx`: bảng `(b) Self-Test Hạ tầng` hiển thị trực tiếp trạng thái `UP/DOWN` + `ms` từ `GET /api/health`, kèm nút mở nhanh **`/api/metrics`** và **`/api/docs`**.
+- **(b) Frontend:** `apps/web-client/src/pages/AdminDashboard.tsx`: bảng `(b) Self-Test Hạ tầng` hiển thị trực tiếp trạng thái `UP/DOWN` + `ms` từ `GET /api/health`, kèm nút mở nhanh **`/api/metrics`**, **`Prometheus (:9090)`**, **`Grafana (:3001)`** (auto-provision sẵn Dashboard *"UniLMS — Observability & NFR Monitor"* tại `deploy/monitoring/`) và **`/api/docs`**, cùng tab **Cấu hình hệ thống** (`GET/PUT /api/admin/configs`, `iam_schema.system_configs`) và nút **Gửi email thử nghiệm** (`POST /api/admin/configs/test-email` qua `SmtpEmailAdapter` tới Mailpit `:8025`).
 - **(c) Cách demo:** Mở F12 chỉ Response Header `X-Correlation-Id` (UUID), bấm nút **`Prometheus Metrics (/api/metrics)`** trên Admin Console cho Cô xem bộ đếm tăng trực tiếp, và chỉ 4 ô `UP + ms`.
 
 ### 7B. Giải trình số liệu Bảng 5.3 (Ngưỡng đo tải lớn Staging vs. Máy Demo Cục bộ)
@@ -125,11 +125,11 @@
 
 ### 9. Kiểm thử tự động & Hồi quy (NFR-10)
 - Các lệnh trong `package.json` (**L12, L18–L22**):
-  - `npm run test:arch`: Kiểm tra ranh giới kiến trúc (`dependency-cruiser`) → **0 violations / 101 modules, 214 dependencies**.
-  - `npm run test:unit -- --coverage`: Bộ Unit Test Jest (4 suites, 13 tests) → **89.36% Stmts, 91.97% Lines** (vượt mục tiêu `>= 75%` cho Domain/Application).
+  - `npm run test:arch`: Kiểm tra ranh giới kiến trúc (`dependency-cruiser`) → **0 violations / 117 modules, 266 dependencies**.
+  - `npm run test:unit -- --coverage`: Bộ Unit Test Jest (4 suites, 20 tests) → **83.33% Stmts, 84.74% Lines** (vượt mục tiêu `>= 80%` cho Domain/Application, bao phủ Google OAuth Adapter, System Configs, SmtpEmailAdapter, Course/Assignment/Quiz/Forum/Notification).
+  - `npm run build` & `npm run build:quiz-service`: Biên dịch hoàn chỉnh Monolith + Web Client + Microservice Pha 2 (`dist-quiz-service/`).
   - `npm run test:regression`: Kiểm thử hồi quy toàn luồng học tập chính (`tests/integration/e2e-verify.ts`) trên hạ tầng thật.
-  - `npm run test:load`: Kiểm thử tải Node.js (`tests/load/load-test.ts`, kèm bản k6 ở `tests/load/k6-submission-spike.js`) → **Course Cache-Aside P95 ≈ 29.9ms (< 1000ms), Quiz Autosave P95 ≈ 22.1ms, TPS > 770–1000 req/s, 0.00% HTTP 5xx**.
-  - `npm run build:quiz-service`: Biên dịch độc lập microservice Pha 2 (`dist-quiz-service/`).
+  - `npm run test:load`: Kiểm thử tải Node.js (`tests/load/load-test.ts`, hỗ trợ `LOAD_BASE_URL`, kèm bản k6 ở `tests/load/k6-submission-spike.js`) → **Course Cache-Aside P95 ≈ 29.9ms (< 1000ms), Quiz Autosave P95 ≈ 22.1ms, TPS > 770–1000 req/s, 0.00% HTTP 5xx**.
 
 ---
 
