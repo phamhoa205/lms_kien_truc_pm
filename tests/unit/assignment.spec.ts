@@ -322,4 +322,66 @@ describe('Assignment Domain & Application (Rubric, Presigned URL, SHA-256 Worker
     expect(gb.averageScore).toBe(9);
     expect(service.getStats().totalAssignments).toBeGreaterThanOrEqual(2);
   });
+
+  it('should update assignment for assigned instructor, preserve existing submissions, and block cross-class IDOR (403)', async () => {
+    const assignmentId = 'aaaa1111-1111-4111-8111-111111111101';
+    const subBefore = service.getSubmission('sub-demo-001');
+    expect(subBefore.assignmentId).toBe(assignmentId);
+
+    // Cross-class instructor -> 403 Forbidden + AuditLog
+    await expect(
+      service.updateAssignment(
+        assignmentId,
+        instructorOther,
+        { title: 'Cross-class hijack' },
+        '10.0.0.9',
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    const logs = await auditLogger.getRecentLogs(10);
+    expect(
+      logs.some(
+        (l) =>
+          l.endpoint === `/api/assignments/${assignmentId}` &&
+          l.method === 'PATCH' &&
+          l.status === 403,
+      ),
+    ).toBe(true);
+
+    // Invalid empty title or hardDeadline < softDeadline -> 400 BadRequestException
+    await expect(
+      service.updateAssignment(assignmentId, instructorSe301, { title: '   ' }),
+    ).rejects.toThrow(BadRequestException);
+
+    const now = Date.now();
+    await expect(
+      service.updateAssignment(assignmentId, instructorSe301, {
+        softDeadline: new Date(now + 48 * 3600_000).toISOString(),
+        hardDeadline: new Date(now + 12 * 3600_000).toISOString(),
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Assigned instructor updates assignment -> OK and existing submission untouched
+    const updated = await service.updateAssignment(assignmentId, instructorSe301, {
+      title: 'Bài tập 1: Thiết kế Kiến trúc (Đã cập nhật)',
+      description: 'Cập nhật hướng dẫn nộp bài mới.',
+      softDeadline: new Date(now + 24 * 3600_000).toISOString(),
+      hardDeadline: new Date(now + 72 * 3600_000).toISOString(),
+      gradingMode: 'SCALE_10',
+      weightPct: 35,
+      allowedExtensions: ['.pdf', '.docx'],
+      maxFileSizeMb: 15,
+    });
+    expect(updated.title).toBe('Bài tập 1: Thiết kế Kiến trúc (Đã cập nhật)');
+    expect(updated.instructions).toBe('Cập nhật hướng dẫn nộp bài mới.');
+    expect(updated.gradingMode).toBe('SCALE_10');
+    expect(updated.weightPercent).toBe(35);
+    expect(updated.allowedExtensions).toEqual(['.pdf', '.docx']);
+    expect(updated.maxFileSizeBytes).toBe(15 * 1024 * 1024);
+
+    // Existing submission remains intact
+    const subAfter = service.getSubmission('sub-demo-001');
+    expect(subAfter.id).toBe('sub-demo-001');
+    expect(subAfter.status).toBe(subBefore.status);
+  });
 });

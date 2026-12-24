@@ -223,3 +223,26 @@ export function uploadFileToPresignedUrl(
     onRetry,
   });
 }
+
+export interface UpdateAssignmentPayload {
+  title?: string;
+  description?: string;
+  softDeadline?: string;
+  hardDeadline?: string;
+  gradingMode?: 'RUBRIC' | 'SCALE_10';
+  weightPct?: number;
+  allowedExtensions?: string[];
+  maxFileSizeMb?: number;
+}
+
+export async function updateAssignmentApi<T = any>(
+  assignmentId: string,
+  token: string,
+  payload: UpdateAssignmentPayload,
+): Promise<ApiResult<T>> {
+  return apiFetch<T>(`/api/assignments/${encodeURIComponent(assignmentId)}`, {
+    method: 'PATCH',
+    token,
+    body: payload,
+  });
+}

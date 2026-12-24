@@ -12,7 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { apiFetch, uploadFileToPresignedUrl } from '../lib/api';
+import { apiFetch, updateAssignmentApi, uploadFileToPresignedUrl } from '../lib/api';
 import {
   Assignment,
   CourseOffering,
@@ -87,9 +87,13 @@ export function InstructorDashboard({
     existsOnS3: boolean;
   } | null>(null);
 
+  const [editingAssignmentId, setEditingAssignmentId] = useState<string | null>(null);
   const [assignTitle, setAssignTitle] = useState('');
   const [assignInstr, setAssignInstr] = useState('');
   const [assignMode, setAssignMode] = useState<'RUBRIC' | 'SCALE_10'>('RUBRIC');
+  const [assignWeightPct, setAssignWeightPct] = useState<number>(25);
+  const [assignMaxFileSizeMb, setAssignMaxFileSizeMb] = useState<number>(20);
+  const [assignExtensionsInput, setAssignExtensionsInput] = useState('.pdf, .zip, .docx, .txt');
   const [softDeadlineInput, setSoftDeadlineInput] = useState<string>(() => getDefaultTomorrowEnd());
   const [graceOption, setGraceOption] = useState<GraceOption>('1d');
   const [hardDeadlineInput, setHardDeadlineInput] = useState<string>(() =>
@@ -463,9 +467,43 @@ export function InstructorDashboard({
     else if (opt === '2d') setHardDeadlineInput(addHoursToLocalInput(softDeadlineInput, 48));
   };
 
+  const resetAssignmentForm = () => {
+    setEditingAssignmentId(null);
+    setAssignTitle('');
+    setAssignInstr('');
+    setAssignMode('RUBRIC');
+    setAssignWeightPct(25);
+    setAssignMaxFileSizeMb(20);
+    setAssignExtensionsInput('.pdf, .zip, .docx, .txt');
+    const defSoft = getDefaultTomorrowEnd();
+    setSoftDeadlineInput(defSoft);
+    setGraceOption('1d');
+    setHardDeadlineInput(addHoursToLocalInput(defSoft, 24));
+    setDeadlineError(null);
+  };
+
+  const handleStartEditAssignment = (a: Assignment) => {
+    setEditingAssignmentId(a.id);
+    setAssignTitle(a.title);
+    setAssignInstr(a.instructions ?? '');
+    setAssignMode(a.gradingMode);
+    setAssignWeightPct(a.weightPercent ?? 25);
+    const sizeMb = Math.max(1, Math.round((a.maxFileSizeBytes ?? 20 * 1024 * 1024) / (1024 * 1024)));
+    setAssignMaxFileSizeMb(sizeMb);
+    setAssignExtensionsInput((a.allowedExtensions ?? ['.pdf', '.zip', '.docx', '.txt']).join(', '));
+    setSoftDeadlineInput(toDateTimeLocalValue(new Date(a.softDeadline)));
+    setHardDeadlineInput(toDateTimeLocalValue(new Date(a.hardDeadline)));
+    setGraceOption('custom');
+    setDeadlineError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!assignTitle.trim()) return;
+    if (!assignTitle.trim()) {
+      setDeadlineError('Tiêu đề bài tập không được để trống.');
+      return;
+    }
 
     const softDate = new Date(softDeadlineInput);
     const hardDate = new Date(hardDeadlineInput);
@@ -477,32 +515,59 @@ export function InstructorDashboard({
       setDeadlineError('Hạn đóng bài (Hard Deadline) phải lớn hơn hoặc bằng Hạn nộp bài (Soft Deadline).');
       return;
     }
+
+    const parsedExtensions = assignExtensionsInput
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.startsWith('.') && s.length >= 2);
+    if (parsedExtensions.length === 0) {
+      setDeadlineError('Danh sách đuôi tệp cho phép phải có dạng .pdf, .docx, .zip.');
+      return;
+    }
     setDeadlineError(null);
 
     const course = courses.find((c) => c.id === selectedCourseId);
     try {
-      await apiFetch('/api/assignments', {
-        method: 'POST',
-        token,
-        body: {
-          courseOfferingId: selectedCourseId,
-          semesterId: course?.semesterId ?? 'HK1-2026',
+      if (editingAssignmentId) {
+        await updateAssignmentApi(editingAssignmentId, token, {
           title: assignTitle.trim(),
-          instructions: assignInstr.trim() || 'Nộp file PDF đúng hạn.',
+          description: assignInstr.trim() || 'Nộp file PDF đúng hạn.',
           softDeadline: softDate.toISOString(),
           hardDeadline: hardDate.toISOString(),
-          allowedExtensions: ['.pdf', '.zip', '.docx', '.txt'],
-          maxFileSizeBytes: 20 * 1024 * 1024,
-          weightPercent: 25,
           gradingMode: assignMode,
-        },
-      });
-      setAssignTitle('');
-      setAssignInstr('');
-      onToast('success', 'Đã tạo bài tập mới', 'Đã lưu hạn nộp mềm và hạn đóng bài theo Server Clock.');
+          weightPct: Number(assignWeightPct),
+          allowedExtensions: parsedExtensions,
+          maxFileSizeMb: Number(assignMaxFileSizeMb),
+        });
+        resetAssignmentForm();
+        onToast('success', 'Đã cập nhật bài tập', 'Thông tin bài tập mới đã được lưu (giữ nguyên các bài nộp cũ).');
+      } else {
+        await apiFetch('/api/assignments', {
+          method: 'POST',
+          token,
+          body: {
+            courseOfferingId: selectedCourseId,
+            semesterId: course?.semesterId ?? 'HK1-2026',
+            title: assignTitle.trim(),
+            instructions: assignInstr.trim() || 'Nộp file PDF đúng hạn.',
+            softDeadline: softDate.toISOString(),
+            hardDeadline: hardDate.toISOString(),
+            allowedExtensions: parsedExtensions,
+            maxFileSizeBytes: Math.round(Number(assignMaxFileSizeMb) * 1024 * 1024),
+            weightPercent: Number(assignWeightPct),
+            gradingMode: assignMode,
+          },
+        });
+        resetAssignmentForm();
+        onToast('success', 'Đã tạo bài tập mới', 'Đã lưu hạn nộp mềm và hạn đóng bài theo Server Clock.');
+      }
       await loadCourseData(selectedCourseId);
     } catch (err) {
-      onToast('error', 'Tạo bài tập thất bại', (err as Error).message);
+      onToast(
+        'error',
+        editingAssignmentId ? 'Cập nhật bài tập thất bại' : 'Tạo bài tập thất bại',
+        (err as Error).message,
+      );
     }
   };
 
@@ -1158,7 +1223,18 @@ E. SeaweedFS S3
             onSubmit={handleCreateAssignment}
             className="max-w-xl rounded-lg border border-[#E2E8F0] bg-white p-5 space-y-4"
           >
-            <h3 className="text-sm font-semibold text-slate-900">Tạo bài tập mới cho {selectedCourseId}</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">
+                {editingAssignmentId
+                  ? `Chỉnh sửa bài tập — ${selectedCourseId}`
+                  : `Tạo bài tập mới cho ${selectedCourseId}`}
+              </h3>
+              {editingAssignmentId && (
+                <span className="rounded bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold text-[#1E62B5]">
+                  Đang sửa
+                </span>
+              )}
+            </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700">Tiêu đề bài tập</label>
               <input
@@ -1178,16 +1254,53 @@ E. SeaweedFS S3
                 className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
               />
             </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Phương thức chấm điểm</label>
+                <select
+                  value={assignMode}
+                  onChange={(e) => setAssignMode(e.target.value as typeof assignMode)}
+                  className="mt-1 w-full rounded-md border border-[#E2E8F0] bg-white px-3 py-2 text-sm"
+                >
+                  <option value="RUBRIC">Ma trận Rubric</option>
+                  <option value="SCALE_10">Thang điểm 10</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Trọng số (%)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={assignWeightPct}
+                  onChange={(e) => setAssignWeightPct(Number(e.target.value))}
+                  className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Dung lượng tối đa (MB)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={assignMaxFileSizeMb}
+                  onChange={(e) => setAssignMaxFileSizeMb(Number(e.target.value))}
+                  className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
+                />
+              </div>
+            </div>
+
             <div>
-              <label className="block text-xs font-semibold text-slate-700">Phương thức chấm điểm (Strategy)</label>
-              <select
-                value={assignMode}
-                onChange={(e) => setAssignMode(e.target.value as typeof assignMode)}
-                className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm"
-              >
-                <option value="RUBRIC">Ma trận Rubric (có trọng số)</option>
-                <option value="SCALE_10">Thang điểm 10</option>
-              </select>
+              <label className="block text-xs font-semibold text-slate-700">
+                Định dạng tệp cho phép (phân cách bằng dấu phẩy)
+              </label>
+              <input
+                type="text"
+                value={assignExtensionsInput}
+                onChange={(e) => setAssignExtensionsInput(e.target.value)}
+                placeholder=".pdf, .zip, .docx, .txt"
+                className="mt-1 w-full rounded-md border border-[#E2E8F0] px-3 py-2 text-sm focus:border-[#1E62B5] focus:outline-none"
+              />
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
@@ -1255,12 +1368,23 @@ E. SeaweedFS S3
               hệ thống tự động khóa không cho nộp nữa.
             </div>
 
-            <button
-              type="submit"
-              className="rounded-md bg-[#1E62B5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#174E93]"
-            >
-              Lưu bài tập
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                className="rounded-md bg-[#1E62B5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#174E93]"
+              >
+                {editingAssignmentId ? 'Cập nhật bài tập' : 'Lưu bài tập'}
+              </button>
+              {editingAssignmentId && (
+                <button
+                  type="button"
+                  onClick={resetAssignmentForm}
+                  className="rounded-md border border-[#E2E8F0] bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-[#F8FAFC]"
+                >
+                  Hủy sửa
+                </button>
+              )}
+            </div>
           </form>
 
           {/* Quản lý bài tập & Danh sách bài nộp của Sinh viên */}
@@ -1308,6 +1432,14 @@ E. SeaweedFS S3
                           >
                             <Eye className="h-3.5 w-3.5" />
                             {isExpanded ? `Ẩn bài nộp (${subs.length})` : `Xem bài nộp (${subs.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditAssignment(a)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#1E62B5] hover:text-[#1E62B5]"
+                            title="Sửa bài tập"
+                          >
+                            <Pencil className="h-3.5 w-3.5" /> Sửa
                           </button>
                           <button
                             type="button"

@@ -111,6 +111,124 @@ export class AssignmentService implements OnModuleInit {
     return { deleted: this.repo.deleteAssignment(id) };
   }
 
+  public async updateAssignment(
+    assignmentId: string,
+    actor: JwtUserPayload,
+    input: {
+      title?: string;
+      description?: string;
+      instructions?: string;
+      softDeadline?: string;
+      hardDeadline?: string;
+      gradingMode?: GradingMode;
+      weightPct?: number;
+      weightPercent?: number;
+      allowedExtensions?: string[];
+      maxFileSizeMb?: number;
+      maxFileSizeBytes?: number;
+    },
+    ip = '127.0.0.1',
+    userAgent: string | null = null,
+  ): Promise<AssignmentDto> {
+    const existing = this.repo.findAssignmentById(assignmentId);
+    if (!existing) {
+      throw new NotFoundException(`Assignment '${assignmentId}' not found.`);
+    }
+
+    // Anti-IDOR: only ADMIN or INSTRUCTOR assigned to this courseOfferingId
+    const isAdmin = actor.globalRole === Role.ADMIN;
+    const isAssignedInstructor =
+      actor.globalRole === Role.INSTRUCTOR &&
+      (actor.scopes ?? []).some(
+        (s) => s.role === Role.INSTRUCTOR && s.courseOfferingId === existing.courseOfferingId,
+      );
+
+    if (!isAdmin && !isAssignedInstructor) {
+      this.metrics?.incIdorBlocked();
+      await this.auditLogger.record({
+        ip,
+        userId: actor.sub,
+        endpoint: `/api/assignments/${assignmentId}`,
+        method: 'PATCH',
+        payload: {
+          reason: 'IDOR_UPDATE_ASSIGNMENT_FORBIDDEN',
+          actorRole: actor.globalRole,
+          courseOfferingId: existing.courseOfferingId,
+        },
+        status: 403,
+        userAgent,
+      });
+      throw new ForbiddenException(
+        `Bạn không có quyền chỉnh sửa bài tập thuộc lớp học phần '${existing.courseOfferingId}'.`,
+      );
+    }
+
+    if (input.title !== undefined) {
+      const trimmedTitle = input.title.trim();
+      if (!trimmedTitle) {
+        throw new BadRequestException('Tiêu đề bài tập không được để trống.');
+      }
+      existing.title = trimmedTitle;
+    }
+
+    const nextDesc = input.description ?? input.instructions;
+    if (nextDesc !== undefined) {
+      existing.instructions = nextDesc.trim();
+    }
+
+    const nextSoft = input.softDeadline ?? existing.softDeadline;
+    const nextHard = input.hardDeadline ?? existing.hardDeadline;
+    const softMs = new Date(nextSoft).getTime();
+    const hardMs = new Date(nextHard).getTime();
+    if (Number.isNaN(softMs) || Number.isNaN(hardMs)) {
+      throw new BadRequestException('Định dạng thời gian hạn nộp không hợp lệ.');
+    }
+    if (hardMs < softMs) {
+      throw new BadRequestException(
+        'Hạn đóng bài (hardDeadline) phải lớn hơn hoặc bằng Hạn nộp bài (softDeadline).',
+      );
+    }
+    existing.softDeadline = nextSoft;
+    existing.hardDeadline = nextHard;
+
+    if (input.gradingMode !== undefined) {
+      existing.gradingMode = input.gradingMode;
+    }
+
+    const nextWeight = input.weightPct ?? input.weightPercent;
+    if (nextWeight !== undefined) {
+      if (Number.isNaN(nextWeight) || nextWeight < 0 || nextWeight > 100) {
+        throw new BadRequestException('Trọng số điểm phải nằm trong khoảng 0 đến 100 (%).');
+      }
+      existing.weightPercent = nextWeight;
+    }
+
+    if (input.allowedExtensions !== undefined) {
+      const cleaned = input.allowedExtensions
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.startsWith('.') && e.length >= 2);
+      if (cleaned.length === 0) {
+        throw new BadRequestException('Danh sách đuôi tệp cho phép không hợp lệ.');
+      }
+      existing.allowedExtensions = cleaned;
+    }
+
+    if (input.maxFileSizeMb !== undefined) {
+      if (Number.isNaN(input.maxFileSizeMb) || input.maxFileSizeMb < 1 || input.maxFileSizeMb > 100) {
+        throw new BadRequestException('Dung lượng tệp tối đa phải từ 1 đến 100 MB.');
+      }
+      existing.maxFileSizeBytes = Math.round(input.maxFileSizeMb * 1024 * 1024);
+    } else if (input.maxFileSizeBytes !== undefined) {
+      if (Number.isNaN(input.maxFileSizeBytes) || input.maxFileSizeBytes < 1024) {
+        throw new BadRequestException('Dung lượng tệp tối đa không hợp lệ.');
+      }
+      existing.maxFileSizeBytes = input.maxFileSizeBytes;
+    }
+
+    this.repo.saveAssignment(existing);
+    return this.toAssignmentDto(existing);
+  }
+
   // --- QAS-2 Step 1-6: Request Presigned PUT URL (TTL 5 min + Idempotency-Key) ---
   public async requestPresignedUrl(
     assignmentId: string,

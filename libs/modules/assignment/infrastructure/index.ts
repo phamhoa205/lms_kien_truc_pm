@@ -255,8 +255,12 @@ export class AssignmentRepository implements OnModuleInit {
            ON CONFLICT (id) DO UPDATE
            SET title = EXCLUDED.title,
                instructions = EXCLUDED.instructions,
+               due_date = EXCLUDED.due_date,
                soft_deadline = EXCLUDED.soft_deadline,
                hard_deadline = EXCLUDED.hard_deadline,
+               allowed_extensions = EXCLUDED.allowed_extensions,
+               max_file_size_bytes = EXCLUDED.max_file_size_bytes,
+               weight_percent = EXCLUDED.weight_percent,
                grading_mode = EXCLUDED.grading_mode`,
           [
             assignment.id,

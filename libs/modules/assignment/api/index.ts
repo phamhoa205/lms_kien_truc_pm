@@ -8,6 +8,7 @@ import {
   HttpStatus,
   Module,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -88,6 +89,71 @@ export class CreateAssignmentDto {
   @ApiProperty({ enum: ['SCALE_10', 'RUBRIC'], example: 'RUBRIC' })
   @IsIn(['SCALE_10', 'RUBRIC'])
   gradingMode!: GradingMode;
+}
+
+export class UpdateAssignmentDto {
+  @ApiProperty({ required: false, example: 'Bài tập 2: Event-Driven & Outbox Pattern (Cập nhật)' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'Tiêu đề bài tập không được để trống.' })
+  title?: string;
+
+  @ApiProperty({ required: false, example: 'Nộp báo cáo PDF mô tả luồng RabbitMQ + DLQ.' })
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  instructions?: string;
+
+  @ApiProperty({ required: false, example: '2026-12-20T23:59:00.000Z' })
+  @IsOptional()
+  @IsISO8601({}, { message: 'Hạn nộp bài (softDeadline) phải đúng định dạng ISO-8601.' })
+  softDeadline?: string;
+
+  @ApiProperty({ required: false, example: '2026-12-22T23:59:00.000Z' })
+  @IsOptional()
+  @IsISO8601({}, { message: 'Hạn đóng bài (hardDeadline) phải đúng định dạng ISO-8601.' })
+  hardDeadline?: string;
+
+  @ApiProperty({ required: false, enum: ['SCALE_10', 'RUBRIC'], example: 'RUBRIC' })
+  @IsOptional()
+  @IsIn(['SCALE_10', 'RUBRIC'])
+  gradingMode?: GradingMode;
+
+  @ApiProperty({ required: false, example: 30 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  weightPct?: number;
+
+  @ApiProperty({ required: false, example: 30 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  weightPercent?: number;
+
+  @ApiProperty({ required: false, example: ['.pdf', '.zip', '.docx'] })
+  @IsOptional()
+  @IsArray()
+  allowedExtensions?: string[];
+
+  @ApiProperty({ required: false, example: 20 })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  maxFileSizeMb?: number;
+
+  @ApiProperty({ required: false, example: 20971520 })
+  @IsOptional()
+  @IsInt()
+  @Min(1024)
+  maxFileSizeBytes?: number;
 }
 
 export class RequestPresignedUrlDto {
@@ -203,6 +269,23 @@ export class AssignmentController {
   @ApiOperation({ summary: 'Tạo bài tập mới (soft/hard deadline, định dạng, dung lượng)' })
   public createAssignment(@Body() dto: CreateAssignmentDto) {
     return this.service.createAssignment(dto);
+  }
+
+  @Patch('assignments/:assignmentId')
+  @UseGuards(JwtAuthGuard, ScopedRbacGuard)
+  @Roles(Role.ADMIN, Role.INSTRUCTOR)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Cập nhật bài tập (Anti-IDOR: chỉ GV phụ trách lớp hoặc ADMIN, giữ nguyên bài nộp cũ)',
+  })
+  public updateAssignment(
+    @Param('assignmentId') assignmentId: string,
+    @Body() dto: UpdateAssignmentDto,
+    @Req() req: { user: JwtUserPayload; ip?: string; headers?: Record<string, string> },
+  ) {
+    const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] ?? null;
+    return this.service.updateAssignment(assignmentId, req.user, dto, ip, userAgent);
   }
 
   @Delete('assignments/:id')
