@@ -1,7 +1,30 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GraduationCap, KeyRound, ShieldCheck, UserCheck } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { AuthResponse, UserProfile } from '../types';
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (options: {
+            client_id: string;
+            callback: (response: { credential?: string }) => void;
+          }) => void;
+          renderButton: (
+            parent: HTMLElement,
+            options: Record<string, unknown>,
+          ) => void;
+        };
+      };
+    };
+  }
+}
+
+const GOOGLE_CLIENT_ID = (
+  (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? ''
+).trim();
 
 const DEMO_ACCOUNTS = [
   { label: 'Sinh viên: Lê Minh Tuấn', role: 'STUDENT', email: 'sv01@ictu.edu.vn' },
@@ -26,20 +49,97 @@ export function LoginPage({
   const [mfaChallengeId, setMfaChallengeId] = useState<string | null>(null);
   const [devOtpPreview, setDevOtpPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [googleScriptError, setGoogleScriptError] = useState(false);
+  const googleBtnRef = useRef<HTMLDivElement | null>(null);
 
-  const handleAuthResponse = (data: AuthResponse) => {
-    if (data.requiresMfa && data.mfaChallengeId) {
-      setMfaChallengeId(data.mfaChallengeId);
-      setDevOtpPreview(data.devOtpPreview ?? null);
-      if (data.devOtpPreview) setOtpCode(data.devOtpPreview);
-      onToast('info', 'Yêu cầu xác thực MFA', 'Vui lòng nhập mã OTP 6 chữ số để tiếp tục.');
+  const handleAuthResponse = useCallback(
+    (data: AuthResponse) => {
+      if (data.requiresMfa && data.mfaChallengeId) {
+        setMfaChallengeId(data.mfaChallengeId);
+        setDevOtpPreview(data.devOtpPreview ?? null);
+        if (data.devOtpPreview) setOtpCode(data.devOtpPreview);
+        onToast('info', 'Yêu cầu xác thực MFA', 'Vui lòng nhập mã OTP 6 chữ số để tiếp tục.');
+        return;
+      }
+      if (data.accessToken && data.user) {
+        onToast('success', 'Đăng nhập thành công', `Xin chào ${data.user.fullName}`);
+        onAuthenticated(data.accessToken, data.user);
+      }
+    },
+    [onAuthenticated, onToast],
+  );
+
+  const handleGoogleCredential = useCallback(
+    async (idToken: string) => {
+      setLoading(true);
+      try {
+        const res = await apiFetch<AuthResponse>('/api/v1/iam/auth/google', {
+          method: 'POST',
+          body: { idToken },
+        });
+        handleAuthResponse(res.data);
+      } catch (err) {
+        onToast('error', 'Đăng nhập Google thất bại', (err as Error).message);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [handleAuthResponse, onToast],
+  );
+
+  useEffect(() => {
+    if (!GOOGLE_CLIENT_ID || mfaChallengeId) return;
+
+    const initGoogleButton = () => {
+      const gsi = window.google?.accounts?.id;
+      const container = googleBtnRef.current;
+      if (!gsi || !container) return;
+
+      container.innerHTML = '';
+      gsi.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: (response) => {
+          if (response.credential) {
+            void handleGoogleCredential(response.credential);
+          }
+        },
+      });
+      gsi.renderButton(container, {
+        theme: 'outline',
+        size: 'large',
+        text: 'signin_with',
+        shape: 'rectangular',
+        width: 360,
+        locale: 'vi',
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      initGoogleButton();
       return;
     }
-    if (data.accessToken && data.user) {
-      onToast('success', 'Đăng nhập thành công', `Xin chào ${data.user.fullName}`);
-      onAuthenticated(data.accessToken, data.user);
+
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://accounts.google.com/gsi/client"]',
+    );
+    if (existing) {
+      existing.addEventListener('load', initGoogleButton);
+      return () => existing.removeEventListener('load', initGoogleButton);
     }
-  };
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = initGoogleButton;
+    script.onerror = () => setGoogleScriptError(true);
+    document.head.appendChild(script);
+
+    return () => {
+      script.onload = null;
+      script.onerror = null;
+    };
+  }, [handleGoogleCredential, mfaChallengeId]);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,6 +328,35 @@ export function LoginPage({
                   SSO &amp; Tài khoản mẫu
                 </span>
                 <div className="h-px flex-1 bg-[#E2E8F0]" />
+              </div>
+
+              <div className="mb-3">
+                {GOOGLE_CLIENT_ID ? (
+                  <div className="space-y-1.5">
+                    <div
+                      ref={googleBtnRef}
+                      className="flex min-h-[40px] w-full items-center justify-center"
+                    />
+                    {googleScriptError && (
+                      <p className="text-center text-[11px] text-slate-500">
+                        Không tải được Google Sign-In (đang ngoại tuyến) — vui lòng dùng đăng nhập ICTU hoặc tài khoản mẫu bên dưới.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-md border border-dashed border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-center">
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-md border border-[#E2E8F0] bg-white py-1.5 text-xs font-semibold text-slate-400"
+                    >
+                      Đăng nhập bằng Google (OAuth 2.0 / OIDC)
+                    </button>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Chưa cấu hình <code className="font-mono">VITE_GOOGLE_CLIENT_ID</code> — có thể dùng SSO Trường hoặc tài khoản mẫu bên dưới.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <button

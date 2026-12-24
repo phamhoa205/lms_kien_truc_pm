@@ -119,10 +119,11 @@ export class InMemoryUserRepository implements IUserRepository, OnModuleInit {
         mfa_enabled: boolean;
         mfa_secret: string | null;
         sso_provider: string | null;
+        sso_sub: string | null;
         is_active: boolean;
       }>(`
         SELECT id, email, password_hash, full_name, student_or_staff_code,
-               global_role, mfa_enabled, mfa_secret, sso_provider, is_active
+               global_role, mfa_enabled, mfa_secret, sso_provider, sso_sub, is_active
         FROM iam_schema.users
         ORDER BY created_at ASC
       `);
@@ -151,19 +152,23 @@ export class InMemoryUserRepository implements IUserRepository, OnModuleInit {
 
       this.users.clear();
       for (const u of userRows.rows) {
-        const agg = UserAggregate.create({
-          id: u.id,
-          email: u.email,
-          passwordHash: u.password_hash,
-          fullName: u.full_name,
-          studentOrStaffCode: u.student_or_staff_code ?? '',
-          globalRole: u.global_role,
-          mfaEnabled: u.mfa_enabled,
-          mfaSecret: u.mfa_secret ?? undefined,
-          ssoProvider: u.sso_provider ?? undefined,
-          isActive: u.is_active,
-          scopes: scopesByUser.get(u.id) ?? [],
-        });
+        const agg = UserAggregate.createFromSso(
+          {
+            id: u.id,
+            email: u.email,
+            passwordHash: u.password_hash,
+            fullName: u.full_name,
+            studentOrStaffCode: u.student_or_staff_code ?? '',
+            globalRole: u.global_role,
+            mfaEnabled: u.mfa_enabled,
+            mfaSecret: u.mfa_secret ?? undefined,
+            ssoProvider: u.sso_provider ?? undefined,
+            ssoSub: u.sso_sub ?? undefined,
+            isActive: u.is_active,
+            scopes: scopesByUser.get(u.id) ?? [],
+          },
+          [],
+        );
         this.users.set(agg.id, agg);
       }
 
@@ -177,6 +182,15 @@ export class InMemoryUserRepository implements IUserRepository, OnModuleInit {
     const target = email.trim().toLowerCase();
     for (const user of this.users.values()) {
       if (user.email === target) return user;
+    }
+    return null;
+  }
+
+  public async findBySsoSub(ssoSub: string): Promise<UserAggregate | null> {
+    const target = ssoSub.trim();
+    if (!target) return null;
+    for (const user of this.users.values()) {
+      if (user.ssoSub === target) return user;
     }
     return null;
   }
@@ -196,13 +210,15 @@ export class InMemoryUserRepository implements IUserRepository, OnModuleInit {
     try {
       await this.db.query(
         `INSERT INTO iam_schema.users
-          (id, email, password_hash, full_name, student_or_staff_code, global_role, mfa_enabled, mfa_secret, sso_provider, is_active, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+          (id, email, password_hash, full_name, student_or_staff_code, global_role, mfa_enabled, mfa_secret, sso_provider, sso_sub, is_active, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
          ON CONFLICT (id) DO UPDATE
          SET full_name = EXCLUDED.full_name,
              global_role = EXCLUDED.global_role,
              mfa_enabled = EXCLUDED.mfa_enabled,
              mfa_secret = EXCLUDED.mfa_secret,
+             sso_provider = EXCLUDED.sso_provider,
+             sso_sub = EXCLUDED.sso_sub,
              is_active = EXCLUDED.is_active,
              updated_at = NOW()`,
         [
@@ -215,6 +231,7 @@ export class InMemoryUserRepository implements IUserRepository, OnModuleInit {
           user.mfaEnabled,
           user.mfaSecret ?? null,
           user.ssoProvider ?? null,
+          user.ssoSub ?? null,
           user.isActive,
         ],
       );

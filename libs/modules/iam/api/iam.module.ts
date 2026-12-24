@@ -1,8 +1,8 @@
 import { Global, Module } from '@nestjs/common';
 import { IamAuthService } from '../application';
 import { IAM_USER_DIRECTORY_TOKEN } from '../contracts';
-import { USER_REPOSITORY_TOKEN } from '../domain';
-import { InMemoryUserRepository, PgAuditLogSink } from '../infrastructure';
+import { GOOGLE_AUTH_ADAPTER_TOKEN, USER_REPOSITORY_TOKEN } from '../domain';
+import { GoogleAuthAdapter, InMemoryUserRepository, PgAuditLogSink } from '../infrastructure';
 import { IamController } from './iam.controller';
 
 @Global()
@@ -14,6 +14,10 @@ import { IamController } from './iam.controller';
     {
       provide: USER_REPOSITORY_TOKEN,
       useClass: InMemoryUserRepository,
+    },
+    {
+      provide: GOOGLE_AUTH_ADAPTER_TOKEN,
+      useClass: GoogleAuthAdapter,
     },
     {
       provide: IAM_USER_DIRECTORY_TOKEN,

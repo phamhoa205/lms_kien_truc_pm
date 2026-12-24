@@ -36,6 +36,15 @@ export class SsoMockLoginDto {
   email!: string;
 }
 
+export class GoogleLoginDto {
+  @ApiProperty({
+    description: 'Google OIDC ID Token (credential) trả về từ Google Identity Services',
+  })
+  @IsString()
+  @IsNotEmpty()
+  idToken!: string;
+}
+
 export class VerifyMfaDto {
   @ApiProperty({ example: 'f2a8b1c4-0000-4000-8000-123456789abc' })
   @IsString()

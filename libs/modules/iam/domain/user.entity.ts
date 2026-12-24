@@ -11,6 +11,7 @@ export interface UserProps {
   mfaEnabled: boolean;
   mfaSecret?: string;
   ssoProvider?: string;
+  ssoSub?: string;
   isActive: boolean;
   scopes: ScopedRoleClaim[];
 }
@@ -24,6 +25,7 @@ export class UserAggregate extends AggregateRoot<string> {
   public mfaEnabled: boolean;
   public mfaSecret?: string;
   public ssoProvider?: string;
+  public ssoSub?: string;
   public isActive: boolean;
   private readonly _scopes: ScopedRoleClaim[];
 
@@ -37,6 +39,7 @@ export class UserAggregate extends AggregateRoot<string> {
     this.mfaEnabled = props.mfaEnabled;
     this.mfaSecret = props.mfaSecret;
     this.ssoProvider = props.ssoProvider;
+    this.ssoSub = props.ssoSub;
     this.isActive = props.isActive;
     this._scopes = [...props.scopes];
   }
@@ -47,6 +50,24 @@ export class UserAggregate extends AggregateRoot<string> {
       throw new Error(`Email must belong to the university domain @${allowedDomain}.`);
     }
     return new UserAggregate({ ...props, email: normalizedEmail });
+  }
+
+  public static createFromSso(props: UserProps, allowedDomains: string[]): UserAggregate {
+    const normalizedEmail = props.email.trim().toLowerCase();
+    const domain = normalizedEmail.split('@')[1] ?? '';
+    const allowed = allowedDomains.map((d) => d.trim().toLowerCase()).filter(Boolean);
+    if (allowed.length > 0 && !allowed.includes(domain)) {
+      throw new Error(
+        `Email domain '@${domain}' is not allowed. Permitted domains: ${allowed.join(', ')}.`,
+      );
+    }
+    return new UserAggregate({ ...props, email: normalizedEmail });
+  }
+
+  public linkSsoSub(ssoSub: string, provider = 'GOOGLE_OIDC'): void {
+    this.ssoSub = ssoSub;
+    this.ssoProvider = provider;
+    this.updatedAt = new Date();
   }
 
   public get scopes(): ReadonlyArray<ScopedRoleClaim> {

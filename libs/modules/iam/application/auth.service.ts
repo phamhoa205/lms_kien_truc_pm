@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -24,7 +25,13 @@ import {
   IIamUserDirectory,
   UserSummaryDto,
 } from '../contracts';
-import { IUserRepository, USER_REPOSITORY_TOKEN, UserAggregate } from '../domain';
+import {
+  GOOGLE_AUTH_ADAPTER_TOKEN,
+  IGoogleAuthAdapter,
+  IUserRepository,
+  USER_REPOSITORY_TOKEN,
+  UserAggregate,
+} from '../domain';
 
 interface PendingMfaChallenge {
   challengeId: string;
@@ -49,6 +56,9 @@ export class IamAuthService implements IIamUserDirectory {
     private readonly auditLogger: AuditLoggerService,
     @Optional()
     private readonly redis?: RedisCacheService,
+    @Optional()
+    @Inject(GOOGLE_AUTH_ADAPTER_TOKEN)
+    private readonly googleAuthAdapter?: IGoogleAuthAdapter,
   ) {}
 
   public async login(email: string, password: string): Promise<AuthTokenResponseDto> {
@@ -76,6 +86,100 @@ export class IamAuthService implements IIamUserDirectory {
     }
 
     return this.completeAuthOrTriggerMfa(user, 'SSO_MOCK');
+  }
+
+  public async loginWithGoogle(
+    idToken: string,
+    meta?: { ip?: string; userAgent?: string | null },
+  ): Promise<AuthTokenResponseDto> {
+    if (!this.googleAuthAdapter) {
+      throw new ServiceUnavailableException('Chưa cấu hình GOOGLE_CLIENT_ID trên máy chủ.');
+    }
+
+    const profile = await this.googleAuthAdapter.verifyIdToken(idToken);
+    const allowedDomains = (
+      process.env.GOOGLE_ALLOWED_DOMAINS ?? 'ictu.edu.vn,gmail.com'
+    )
+      .split(',')
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean);
+
+    const emailDomain = profile.email.split('@')[1]?.toLowerCase() ?? '';
+    if (allowedDomains.length > 0 && !allowedDomains.includes(emailDomain)) {
+      await this.auditLogger.record({
+        ip: meta?.ip ?? '127.0.0.1',
+        userId: null,
+        endpoint: '/api/v1/iam/auth/google',
+        method: 'POST',
+        payload: {
+          provider: 'google-oidc',
+          email: profile.email,
+          reason: 'DOMAIN_NOT_ALLOWED',
+        },
+        status: 403,
+        userAgent: meta?.userAgent ?? null,
+      });
+      throw new ForbiddenException(
+        `Tên miền email '@${emailDomain}' không được phép đăng nhập Google. Chấp nhận: ${allowedDomains.join(', ')}.`,
+      );
+    }
+
+    let user =
+      (await this.userRepo.findBySsoSub(profile.sub)) ??
+      (await this.userRepo.findByEmail(profile.email));
+    let jitProvisioned = false;
+
+    if (user) {
+      if (!user.isActive) {
+        throw new UnauthorizedException('Tài khoản đã bị vô hiệu hóa.');
+      }
+      user.linkSsoSub(profile.sub, 'GOOGLE_OIDC');
+      await this.userRepo.save(user);
+    } else {
+      jitProvisioned = true;
+      const randomPasswordHash = await bcrypt.hash(randomUUID(), 6);
+      const studentCode = `GG-${randomInt(1000, 9999)}`;
+      user = UserAggregate.createFromSso(
+        {
+          id: randomUUID(),
+          email: profile.email,
+          passwordHash: randomPasswordHash,
+          fullName: profile.name || profile.email.split('@')[0],
+          studentOrStaffCode: studentCode,
+          globalRole: Role.STUDENT,
+          mfaEnabled: false,
+          ssoProvider: 'GOOGLE_OIDC',
+          ssoSub: profile.sub,
+          isActive: true,
+          scopes: [
+            {
+              role: Role.STUDENT,
+              semesterId: 'HK1-2026',
+              courseOfferingId: 'SE301-HK1-2026',
+            },
+          ],
+        },
+        allowedDomains,
+      );
+      await this.userRepo.save(user);
+    }
+
+    await this.auditLogger.record({
+      ip: meta?.ip ?? '127.0.0.1',
+      userId: user.id,
+      endpoint: '/api/v1/iam/auth/google',
+      method: 'POST',
+      payload: {
+        provider: 'google-oidc',
+        email: user.email,
+        ssoSub: profile.sub,
+        jitProvisioned,
+      },
+      status: 200,
+      userAgent: meta?.userAgent ?? null,
+    });
+
+    return this.completeAuthOrTriggerMfa(user, 'GOOGLE_OIDC');
   }
 
   public async verifyMfaOtp(
@@ -180,7 +284,7 @@ export class IamAuthService implements IIamUserDirectory {
 
   private async completeAuthOrTriggerMfa(
     user: UserAggregate,
-    method: 'PASSWORD' | 'SSO_MOCK',
+    method: 'PASSWORD' | 'SSO_MOCK' | 'GOOGLE_OIDC',
   ): Promise<AuthTokenResponseDto> {
     if (user.mfaEnabled && user.canUseMfa()) {
       const challengeId = randomUUID();
@@ -208,7 +312,7 @@ export class IamAuthService implements IIamUserDirectory {
   private async issueJwtToken(
     user: UserAggregate,
     mfaVerified: boolean,
-    method: 'PASSWORD' | 'SSO_MOCK' | 'MFA_OTP',
+    method: 'PASSWORD' | 'SSO_MOCK' | 'MFA_OTP' | 'GOOGLE_OIDC',
   ): Promise<AuthTokenResponseDto> {
     const payload: JwtUserPayload = {
       sub: user.id,

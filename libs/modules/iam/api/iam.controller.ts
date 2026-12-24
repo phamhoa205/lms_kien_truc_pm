@@ -22,6 +22,7 @@ import {
 import { IamAuthService } from '../application';
 import {
   AssignScopedRoleDto,
+  GoogleLoginDto,
   LoginDto,
   SsoMockLoginDto,
   ToggleMfaDto,
@@ -45,6 +46,20 @@ export class IamController {
   @ApiOperation({ summary: 'Mô phỏng nút "Đăng nhập SSO Trường" (ICTU SSO)' })
   public ssoMock(@Body() dto: SsoMockLoginDto) {
     return this.authService.ssoMockLogin(dto.email);
+  }
+
+  @Post('auth/google')
+  @Throttle({ default: { limit: 100, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Đăng nhập bằng Google OAuth 2.0 / OIDC (Adapter ACL + JIT Provisioning + MFA)',
+  })
+  public googleLogin(
+    @Body() dto: GoogleLoginDto,
+    @Req() req: { ip?: string; headers?: Record<string, string> },
+  ) {
+    const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] ?? null;
+    return this.authService.loginWithGoogle(dto.idToken, { ip, userAgent });
   }
 
   @Post('auth/mfa/verify')

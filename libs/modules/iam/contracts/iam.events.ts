@@ -9,7 +9,7 @@ export const IAM_EVENTS = {
 export interface IamUserAuthenticatedPayload {
   userId: string;
   email: string;
-  method: 'PASSWORD' | 'SSO_MOCK' | 'MFA_OTP';
+  method: 'PASSWORD' | 'SSO_MOCK' | 'MFA_OTP' | 'GOOGLE_OIDC';
 }
 
 export interface IamMfaToggledPayload {

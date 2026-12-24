@@ -7,8 +7,8 @@ import { ASSIGNMENT_EVENTS } from '@unilms/assignment/contracts';
 import { ForumService } from '@unilms/forum/application';
 import { ForumRepository } from '@unilms/forum/infrastructure';
 import { IamAuthService } from '@unilms/iam/application';
-import { UserAggregate } from '@unilms/iam/domain';
-import { InMemoryUserRepository } from '@unilms/iam/infrastructure';
+import { IGoogleAuthAdapter, UserAggregate } from '@unilms/iam/domain';
+import { GoogleAuthAdapter, InMemoryUserRepository } from '@unilms/iam/infrastructure';
 import { NotificationService } from '@unilms/notification/application';
 import { NotificationRepository } from '@unilms/notification/infrastructure';
 
@@ -141,6 +141,82 @@ describe('IAM, Forum, Notification & Resilience Unit Tests', () => {
     const reminderRes = await notifService.runDeadlineReminderJob();
     expect(reminderRes.sentCount).toBe(1);
     expect(notifService.getStats().totalNotifications).toBeGreaterThanOrEqual(3);
+  });
+
+  it('should support Google OAuth 2.0 / OIDC via Adapter ACL (JIT Student, MFA link, domain block 403, missing clientId 503)', async () => {
+    // 1. GoogleAuthAdapter returns 503 when GOOGLE_CLIENT_ID is not configured
+    const prevClientId = process.env.GOOGLE_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_ID;
+    const rawAdapter = new GoogleAuthAdapter();
+    await expect(rawAdapter.verifyIdToken('fake-token')).rejects.toThrow(/GOOGLE_CLIENT_ID/);
+    if (prevClientId !== undefined) process.env.GOOGLE_CLIENT_ID = prevClientId;
+
+    // 2. Mock IGoogleAuthAdapter for Application layer tests
+    const mockAdapter: IGoogleAuthAdapter = {
+      verifyIdToken: jest.fn(async (token: string) => {
+        if (token === 'token-new-gmail') {
+          return {
+            sub: 'google-sub-9999',
+            email: 'newstudent@gmail.com',
+            name: 'Nguyễn Google Demo',
+            emailVerified: true,
+          };
+        }
+        if (token === 'token-admin-ictu') {
+          return {
+            sub: 'google-sub-admin',
+            email: 'admin@ictu.edu.vn',
+            name: 'Admin ICTU',
+            emailVerified: true,
+          };
+        }
+        return {
+          sub: 'google-sub-blocked',
+          email: 'outsider@evil.com',
+          name: 'Outsider',
+          emailVerified: true,
+        };
+      }),
+    };
+
+    const repo = new InMemoryUserRepository();
+    const jwt = new JwtService({ secret: 'unit-test-secret' });
+    const bus = new InMemoryEventBus();
+    const audit = new AuditLoggerService();
+    const iam = new IamAuthService(repo, jwt, bus, audit, undefined, mockAdapter);
+
+    // 3. JIT Provisioning: new @gmail.com user -> STUDENT + auto-enrolled in SE301-HK1-2026
+    const jitLogin = await iam.loginWithGoogle('token-new-gmail', { ip: '10.0.0.1' });
+    expect(jitLogin.requiresMfa).toBe(false);
+    expect(jitLogin.accessToken).toBeTruthy();
+    expect(jitLogin.user?.globalRole).toBe(Role.STUDENT);
+    expect(jitLogin.user?.studentOrStaffCode).toMatch(/^GG-\d{4}$/);
+    expect(
+      jitLogin.user?.scopes.some((s) => s.courseOfferingId === 'SE301-HK1-2026'),
+    ).toBe(true);
+
+    // Verify audit log recorded provider: 'google-oidc'
+    const logs = await audit.getRecentLogs(10);
+    expect(
+      logs.some(
+        (l) =>
+          l.endpoint === '/api/v1/iam/auth/google' &&
+          l.status === 200 &&
+          (l.payload as Record<string, unknown>)?.provider === 'google-oidc',
+      ),
+    ).toBe(true);
+
+    // 4. Existing Admin with MFA enabled -> links sso_sub and still requires 6-digit MFA OTP
+    const adminGoogle = await iam.loginWithGoogle('token-admin-ictu', { ip: '10.0.0.2' });
+    expect(adminGoogle.requiresMfa).toBe(true);
+    expect(adminGoogle.devOtpPreview).toHaveLength(6);
+    const linkedAdmin = await repo.findBySsoSub('google-sub-admin');
+    expect(linkedAdmin?.email).toBe('admin@ictu.edu.vn');
+
+    // 5. Disallowed domain -> 403 Forbidden
+    await expect(
+      iam.loginWithGoogle('token-evil-domain', { ip: '10.0.0.3' }),
+    ).rejects.toThrow(/không được phép/i);
   });
 
   it('should open CircuitBreaker after failure threshold', async () => {
