@@ -84,10 +84,17 @@ export class HealthController {
 
   private probeRabbitMq(): Promise<{ ok: boolean; latencyMs: number; details: string }> {
     const t0 = Date.now();
-    const rawUrl = this.config.get<string>(
-      'RABBITMQ_URL',
-      'amqp://unilms:unilms_rabbit_secret@localhost:5672/unilms',
-    );
+    const driver = this.config.get<string>('EVENT_BUS_DRIVER', 'memory').toLowerCase();
+    const configuredUrl = this.config.get<string>('RABBITMQ_URL')?.trim();
+    if (driver === 'memory' && !configuredUrl && process.env.NODE_ENV === 'production') {
+      return Promise.resolve({
+        ok: false,
+        latencyMs: Date.now() - t0,
+        details: 'EVENT_BUS_DRIVER=memory (RabbitMQ not configured)',
+      });
+    }
+    const rawUrl =
+      configuredUrl || 'amqp://unilms:unilms_rabbit_secret@localhost:5672/unilms';
     let host = 'localhost';
     let port = 5672;
     try {

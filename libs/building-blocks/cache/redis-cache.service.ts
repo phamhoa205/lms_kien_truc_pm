@@ -16,15 +16,27 @@ export class RedisCacheService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly config: ConfigService) {}
 
   public async onModuleInit(): Promise<void> {
-    const redisUrl = this.config.get<string>(
-      'REDIS_URL',
-      'redis://:unilms_redis_secret@localhost:6379/0',
-    );
+    const rawRedisUrl = this.config.get<string>('REDIS_URL');
+    const isProd = process.env.NODE_ENV === 'production';
+    const redisUrl =
+      rawRedisUrl !== undefined
+        ? rawRedisUrl.trim()
+        : isProd
+          ? ''
+          : 'redis://:unilms_redis_secret@localhost:6379/0';
+
+    if (!redisUrl) {
+      this.isConnected = false;
+      this.logger.log('REDIS_URL not set; running RedisCacheService in in-memory fallback mode.');
+      return;
+    }
+
     try {
       this.client = new Redis(redisUrl, {
         lazyConnect: true,
-        maxRetriesPerRequest: 2,
+        maxRetriesPerRequest: 1,
         connectTimeout: 3000,
+        retryStrategy: () => null,
       });
       this.client.on('error', () => {
         this.isConnected = false;

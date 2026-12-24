@@ -15,11 +15,22 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       'DATABASE_URL',
       'postgresql://unilms:unilms_secret@localhost:5432/unilms_db',
     );
+    const useSsl =
+      databaseUrl.includes('sslmode=require') ||
+      databaseUrl.includes('neon.tech') ||
+      process.env.NODE_ENV === 'production';
     try {
-      this.pool = new Pool({ connectionString: databaseUrl, max: 15, connectionTimeoutMillis: 3000 });
+      this.pool = new Pool({
+        connectionString: databaseUrl,
+        max: 15,
+        connectionTimeoutMillis: 10_000,
+        ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+      });
       await this.pool.query('SELECT 1');
       this.available = true;
-      this.logger.log('DatabaseService connected to PostgreSQL (6-schema Modular Monolith).');
+      this.logger.log(
+        `DatabaseService connected to PostgreSQL (6-schema Modular Monolith${useSsl ? ', SSL' : ''}).`,
+      );
     } catch (err) {
       this.available = false;
       this.logger.warn(`PostgreSQL unavailable: ${(err as Error).message}`);

@@ -28,7 +28,14 @@ function questionUuid(index: number): string {
 }
 
 async function seed(): Promise<void> {
-  const pool = new Pool({ connectionString: DATABASE_URL });
+  const useSsl =
+    DATABASE_URL.includes('sslmode=require') ||
+    DATABASE_URL.includes('neon.tech') ||
+    process.env.NODE_ENV === 'production';
+  const pool = new Pool({
+    connectionString: DATABASE_URL,
+    ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+  });
   const client = await pool.connect();
 
   try {
@@ -306,16 +313,25 @@ async function seed(): Promise<void> {
 
     // -------------------------------------------------------------------------
     // 7. S3 OBJECT STORAGE: Ensure bucket 'unilms-files' & CORS for browser PUT
+    //    Non-fatal on Cloud when S3/SeaweedFS is not configured or unreachable.
     // -------------------------------------------------------------------------
-    console.log(`Configuring S3 bucket '${S3_BUCKET}' & CORS at ${S3_ENDPOINT}...`);
-    await ensureS3BucketAndCors({
-      endpoint: S3_ENDPOINT,
-      accessKeyId: S3_ACCESS_KEY,
-      secretAccessKey: S3_SECRET_KEY,
-      bucket: S3_BUCKET,
-      allowedOrigins: ['http://localhost:5173', 'http://localhost:3000'],
-    });
-    console.log(`✅ S3 bucket '${S3_BUCKET}' and CORS (PUT from http://localhost:5173) configured successfully!`);
+    try {
+      console.log(`Configuring S3 bucket '${S3_BUCKET}' & CORS at ${S3_ENDPOINT}...`);
+      await ensureS3BucketAndCors({
+        endpoint: S3_ENDPOINT,
+        accessKeyId: S3_ACCESS_KEY,
+        secretAccessKey: S3_SECRET_KEY,
+        bucket: S3_BUCKET,
+        allowedOrigins: ['http://localhost:5173', 'http://localhost:3000'],
+      });
+      console.log(
+        `✅ S3 bucket '${S3_BUCKET}' and CORS (PUT from http://localhost:5173) configured successfully!`,
+      );
+    } catch (s3Err) {
+      console.warn(
+        `⚠️  Skipped S3 bucket setup (unreachable at ${S3_ENDPOINT}): ${(s3Err as Error).message}`,
+      );
+    }
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('❌ Seed failed:', err);

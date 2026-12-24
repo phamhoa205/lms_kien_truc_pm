@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: unilms-api
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: npm ci && npm run build:api
+    startCommand: node dist/apps/api-monolith/src/main.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: EVENT_BUS_DRIVER
+        value: memory
+      - key: ALLOWED_EMAIL_DOMAIN
+        value: ictu.edu.vn
+      - key: CORS_ORIGINS
+        value: https://lms-kien-truc-pm.vercel.app
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: MINIO_ENDPOINT
+        sync: false
+      - key: MINIO_ACCESS_KEY
+        sync: false
+      - key: MINIO_SECRET_KEY
+        sync: false
+      - key: MINIO_BUCKET
+        value: unilms-files
