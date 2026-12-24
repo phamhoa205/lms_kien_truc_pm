@@ -10,7 +10,8 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard, JwtUserPayload } from '@unilms/building-blocks/security';
 import { NotificationService } from '../application';
-import { NotificationRepository } from '../infrastructure';
+import { EMAIL_ADAPTER_TOKEN } from '../domain';
+import { NotificationRepository, SmtpEmailAdapter } from '../infrastructure';
 
 @ApiTags('Notifications')
 @Controller('api/notifications')
@@ -39,7 +40,14 @@ export class NotificationController {
 
 @Module({
   controllers: [NotificationController],
-  providers: [NotificationRepository, NotificationService],
+  providers: [
+    NotificationRepository,
+    NotificationService,
+    {
+      provide: EMAIL_ADAPTER_TOKEN,
+      useClass: SmtpEmailAdapter,
+    },
+  ],
   exports: [NotificationService],
 })
 export class NotificationModule {}

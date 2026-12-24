@@ -3,6 +3,8 @@ import { DatabaseService } from '@unilms/building-blocks/database';
 import { NotificationDto } from '../contracts';
 import { NotificationEntity } from '../domain';
 
+export * from './smtp-email.adapter';
+
 @Injectable()
 export class NotificationRepository implements OnModuleInit {
   private readonly logger = new Logger(NotificationRepository.name);

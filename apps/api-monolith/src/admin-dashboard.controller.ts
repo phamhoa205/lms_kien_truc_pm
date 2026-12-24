@@ -1,11 +1,13 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
+import { IsEmail, IsNotEmpty } from 'class-validator';
 import { RedisCacheService } from '@unilms/building-blocks/cache';
 import { DatabaseService } from '@unilms/building-blocks/database';
 import {
   AuditLoggerService,
   JwtAuthGuard,
+  JwtUserPayload,
   Role,
   Roles,
   ScopedRbacGuard,
@@ -14,6 +16,13 @@ import { AssignmentService } from '@unilms/assignment/application';
 import { CourseService } from '@unilms/course/application';
 import { IamAuthService } from '@unilms/iam/application';
 import { NotificationService } from '@unilms/notification/application';
+
+export class SendTestEmailDto {
+  @ApiProperty({ example: 'sv01@ictu.edu.vn' })
+  @IsEmail({}, { message: 'Địa chỉ email nhận thử nghiệm không hợp lệ.' })
+  @IsNotEmpty()
+  toEmail!: string;
+}
 
 @ApiTags('Admin Dashboard & Security Audit')
 @Controller('api/admin')
@@ -108,5 +117,35 @@ export class AdminDashboardController {
       total: logs.length,
       items: logs.slice(0, parsedLimit),
     };
+  }
+
+  @Post('configs/test-email')
+  @ApiOperation({
+    summary: 'Gửi 1 email thử nghiệm qua SMTP / Mailpit Adapter (chỉ ADMIN)',
+  })
+  public async sendTestEmail(
+    @Body() dto: SendTestEmailDto,
+    @Req() req: { user: JwtUserPayload; ip?: string; headers?: Record<string, string> },
+  ) {
+    const result = await this.notificationService.sendTestEmail(dto.toEmail, req.user.email);
+    const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
+    const userAgent = req.headers?.['user-agent'] ?? null;
+
+    await this.auditLogger.record({
+      ip,
+      userId: req.user.sub,
+      endpoint: '/api/admin/configs/test-email',
+      method: 'POST',
+      payload: {
+        action: 'SEND_TEST_EMAIL',
+        toEmail: dto.toEmail,
+        sent: result.sent,
+        skipped: result.skipped ?? false,
+      },
+      status: 200,
+      userAgent,
+    });
+
+    return result;
   }
 }

@@ -114,11 +114,30 @@ export class IamAuthService implements IIamUserDirectory {
             );
           })();
     const allowedDomains = (
-      process.env.GOOGLE_ALLOWED_DOMAINS ?? 'ictu.edu.vn,gmail.com'
+      process.env.GOOGLE_ALLOWED_DOMAINS ?? 'ictu.edu.vn'
     )
       .split(',')
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean);
+
+    if (!profile.emailVerified) {
+      await this.auditLogger.record({
+        ip: meta?.ip ?? '127.0.0.1',
+        userId: null,
+        endpoint: '/api/v1/iam/auth/google',
+        method: 'POST',
+        payload: {
+          provider: 'google-oidc',
+          email: profile.email,
+          reason: 'EMAIL_NOT_VERIFIED',
+        },
+        status: 403,
+        userAgent: meta?.userAgent ?? null,
+      });
+      throw new ForbiddenException(
+        'Tài khoản Google chưa xác minh email (email_verified = false). Vui lòng xác minh email trước khi đăng nhập.',
+      );
+    }
 
     const emailDomain = profile.email.split('@')[1]?.toLowerCase() ?? '';
     if (allowedDomains.length > 0 && !allowedDomains.includes(emailDomain)) {
@@ -136,7 +155,7 @@ export class IamAuthService implements IIamUserDirectory {
         userAgent: meta?.userAgent ?? null,
       });
       throw new ForbiddenException(
-        `Tên miền email '@${emailDomain}' không được phép đăng nhập Google. Chấp nhận: ${allowedDomains.join(', ')}.`,
+        `Chỉ chấp nhận tài khoản email thuộc tên miền được phép (${allowedDomains.map((d) => `@${d}`).join(', ')}). Tên miền '@${emailDomain}' bị từ chối.`,
       );
     }
 

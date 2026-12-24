@@ -117,6 +117,7 @@ export default function App() {
       ? [
           { id: 'dashboard', label: 'Tổng quan & Quản lý', icon: 'dashboard' },
           { id: 'security', label: 'Giám sát An ninh & NFR', icon: 'security' },
+          { id: 'configs', label: 'Cấu hình hệ thống', icon: 'settings' },
         ]
       : user.globalRole === 'INSTRUCTOR'
         ? [
@@ -146,7 +147,13 @@ export default function App() {
           {user.globalRole === 'ADMIN' && (
             <AdminDashboard
               token={token}
-              activeSection={activeNav === 'security' ? 'security' : 'overview'}
+              activeSection={
+                activeNav === 'security'
+                  ? 'security'
+                  : activeNav === 'configs'
+                    ? 'configs'
+                    : 'overview'
+              }
               onToast={pushToast}
             />
           )}

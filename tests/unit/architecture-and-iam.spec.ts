@@ -1,16 +1,28 @@
+import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { DatabaseService } from '@unilms/building-blocks/database';
 import { InMemoryEventBus } from '@unilms/building-blocks/event-bus';
 import { CircuitBreaker, CircuitBreakerOpenError } from '@unilms/building-blocks/resilience';
-import { AuditLoggerService, JwtUserPayload, Role } from '@unilms/building-blocks/security';
+import {
+  AuditLoggerService,
+  JwtUserPayload,
+  Role,
+  ScopedRbacGuard,
+} from '@unilms/building-blocks/security';
 import { ASSIGNMENT_EVENTS } from '@unilms/assignment/contracts';
 import { ForumService } from '@unilms/forum/application';
 import { ForumRepository } from '@unilms/forum/infrastructure';
-import { IamAuthService } from '@unilms/iam/application';
+import { SystemConfigController } from '@unilms/iam/api';
+import { IamAuthService, SystemConfigService } from '@unilms/iam/application';
 import { IGoogleAuthAdapter, UserAggregate } from '@unilms/iam/domain';
-import { GoogleAuthAdapter, InMemoryUserRepository } from '@unilms/iam/infrastructure';
+import {
+  GoogleAuthAdapter,
+  InMemoryUserRepository,
+  SystemConfigRepository,
+} from '@unilms/iam/infrastructure';
 import { NotificationService } from '@unilms/notification/application';
-import { NotificationRepository } from '@unilms/notification/infrastructure';
+import { NotificationRepository, SmtpEmailAdapter } from '@unilms/notification/infrastructure';
 
 describe('IAM, Forum, Notification & Resilience Unit Tests', () => {
   it('should enforce @ictu.edu.vn domain and Instructor/Admin MFA rules', async () => {
@@ -154,10 +166,10 @@ describe('IAM, Forum, Notification & Resilience Unit Tests', () => {
     // 2. Mock IGoogleAuthAdapter for Application layer tests
     const mockAdapter: IGoogleAuthAdapter = {
       verifyIdToken: jest.fn(async (token: string) => {
-        if (token === 'token-new-gmail') {
+        if (token === 'token-new-ictu') {
           return {
             sub: 'google-sub-9999',
-            email: 'newstudent@gmail.com',
+            email: 'newstudent@ictu.edu.vn',
             name: 'Nguyễn Google Demo',
             emailVerified: true,
           };
@@ -170,14 +182,25 @@ describe('IAM, Forum, Notification & Resilience Unit Tests', () => {
             emailVerified: true,
           };
         }
+        if (token === 'token-unverified') {
+          return {
+            sub: 'google-sub-unverified',
+            email: 'unverified@ictu.edu.vn',
+            name: 'Unverified',
+            emailVerified: false,
+          };
+        }
         return {
           sub: 'google-sub-blocked',
-          email: 'outsider@evil.com',
-          name: 'Outsider',
+          email: 'outsider@gmail.com',
+          name: 'Outsider Gmail',
           emailVerified: true,
         };
       }),
     };
+
+    const prevAllowed = process.env.GOOGLE_ALLOWED_DOMAINS;
+    delete process.env.GOOGLE_ALLOWED_DOMAINS; // Default must be ictu.edu.vn only
 
     const repo = new InMemoryUserRepository();
     const jwt = new JwtService({ secret: 'unit-test-secret' });
@@ -185,8 +208,8 @@ describe('IAM, Forum, Notification & Resilience Unit Tests', () => {
     const audit = new AuditLoggerService();
     const iam = new IamAuthService(repo, jwt, bus, audit, undefined, mockAdapter);
 
-    // 3. JIT Provisioning: new @gmail.com user -> STUDENT + auto-enrolled in SE301-HK1-2026
-    const jitLogin = await iam.loginWithGoogle('token-new-gmail', { ip: '10.0.0.1' });
+    // 3. JIT Provisioning: new @ictu.edu.vn user -> STUDENT + auto-enrolled in SE301-HK1-2026
+    const jitLogin = await iam.loginWithGoogle('token-new-ictu', { ip: '10.0.0.1' });
     expect(jitLogin.requiresMfa).toBe(false);
     expect(jitLogin.accessToken).toBeTruthy();
     expect(jitLogin.user?.globalRole).toBe(Role.STUDENT);
@@ -213,10 +236,94 @@ describe('IAM, Forum, Notification & Resilience Unit Tests', () => {
     const linkedAdmin = await repo.findBySsoSub('google-sub-admin');
     expect(linkedAdmin?.email).toBe('admin@ictu.edu.vn');
 
-    // 5. Disallowed domain -> 403 Forbidden
+    // 5. Default policy blocks @gmail.com (403 Forbidden) and unverified email (403 Forbidden)
     await expect(
-      iam.loginWithGoogle('token-evil-domain', { ip: '10.0.0.3' }),
-    ).rejects.toThrow(/không được phép/i);
+      iam.loginWithGoogle('token-gmail-blocked', { ip: '10.0.0.3' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      iam.loginWithGoogle('token-unverified', { ip: '10.0.0.4' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    if (prevAllowed !== undefined) process.env.GOOGLE_ALLOWED_DOMAINS = prevAllowed;
+  });
+
+  it('should block non-Admin on /api/admin/configs (403), update system_configs with AuditLog, and safely fallback SmtpEmailAdapter', async () => {
+    // 1. RBAC guard blocks STUDENT and INSTRUCTOR from GET/PUT /api/admin/configs (403)
+    const guard = new ScopedRbacGuard(new Reflector());
+    const makeCtx = (role: Role, handler: Function): ExecutionContext =>
+      ({
+        getHandler: () => handler,
+        getClass: () => SystemConfigController,
+        switchToHttp: () => ({
+          getRequest: () => ({
+            user: {
+              sub: 'u-1',
+              email: 'sv01@ictu.edu.vn',
+              fullName: 'SV',
+              globalRole: role,
+              mfaVerified: false,
+              scopes: [],
+            },
+            params: {},
+            body: {},
+            query: {},
+          }),
+        }),
+      }) as unknown as ExecutionContext;
+
+    expect(() =>
+      guard.canActivate(makeCtx(Role.STUDENT, SystemConfigController.prototype.listConfigs)),
+    ).toThrow(ForbiddenException);
+    expect(() =>
+      guard.canActivate(makeCtx(Role.INSTRUCTOR, SystemConfigController.prototype.updateConfigs)),
+    ).toThrow(ForbiddenException);
+    expect(
+      guard.canActivate(makeCtx(Role.ADMIN, SystemConfigController.prototype.updateConfigs)),
+    ).toBe(true);
+
+    // 2. Admin updates system_configs -> persisted & recorded in SecurityAuditLogs
+    const cfgRepo = new SystemConfigRepository();
+    const audit = new AuditLoggerService();
+    const cfgService = new SystemConfigService(cfgRepo, audit);
+    const adminActor: JwtUserPayload = {
+      sub: '11111111-1111-4111-8111-111111111101',
+      email: 'admin@ictu.edu.vn',
+      fullName: 'Admin',
+      globalRole: Role.ADMIN,
+      mfaVerified: true,
+      scopes: [],
+    };
+
+    const updated = await cfgService.updateConfigs(
+      [{ configKey: 'max_upload_size_mb', configValue: '25' }],
+      adminActor,
+      { ip: '127.0.0.1' },
+    );
+    expect(updated.updatedCount).toBe(1);
+    expect(await cfgService.getConfigValue('max_upload_size_mb')).toBe('25');
+
+    const auditLogs = await audit.getRecentLogs(10);
+    expect(
+      auditLogs.some(
+        (l) =>
+          l.endpoint === '/api/admin/configs' &&
+          l.method === 'PUT' &&
+          (l.payload as Record<string, unknown>)?.action === 'UPDATE_SYSTEM_CONFIGS',
+      ),
+    ).toBe(true);
+
+    // 3. SmtpEmailAdapter safely skips without throwing when SMTP_HOST is unset
+    const prevSmtpHost = process.env.SMTP_HOST;
+    delete process.env.SMTP_HOST;
+    const emailAdapter = new SmtpEmailAdapter();
+    const sendRes = await emailAdapter.sendMail({
+      to: 'sv01@ictu.edu.vn',
+      subject: 'Test',
+      text: 'Hello',
+    });
+    expect(sendRes.sent).toBe(false);
+    expect(sendRes.skipped).toBe(true);
+    if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
   });
 
   it('should open CircuitBreaker after failure threshold', async () => {

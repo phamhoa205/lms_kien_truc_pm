@@ -1,19 +1,34 @@
 import { Global, Module } from '@nestjs/common';
-import { IamAuthService } from '../application';
+import { IamAuthService, SystemConfigService } from '../application';
 import { IAM_USER_DIRECTORY_TOKEN } from '../contracts';
-import { GOOGLE_AUTH_ADAPTER_TOKEN, USER_REPOSITORY_TOKEN } from '../domain';
-import { GoogleAuthAdapter, InMemoryUserRepository, PgAuditLogSink } from '../infrastructure';
+import {
+  GOOGLE_AUTH_ADAPTER_TOKEN,
+  SYSTEM_CONFIG_REPOSITORY_TOKEN,
+  USER_REPOSITORY_TOKEN,
+} from '../domain';
+import {
+  GoogleAuthAdapter,
+  InMemoryUserRepository,
+  PgAuditLogSink,
+  SystemConfigRepository,
+} from '../infrastructure';
 import { IamController } from './iam.controller';
+import { SystemConfigController } from './system-config.controller';
 
 @Global()
 @Module({
-  controllers: [IamController],
+  controllers: [IamController, SystemConfigController],
   providers: [
     IamAuthService,
+    SystemConfigService,
     PgAuditLogSink,
     {
       provide: USER_REPOSITORY_TOKEN,
       useClass: InMemoryUserRepository,
+    },
+    {
+      provide: SYSTEM_CONFIG_REPOSITORY_TOKEN,
+      useClass: SystemConfigRepository,
     },
     {
       provide: GOOGLE_AUTH_ADAPTER_TOKEN,
@@ -24,6 +39,6 @@ import { IamController } from './iam.controller';
       useExisting: IamAuthService,
     },
   ],
-  exports: [IamAuthService, IAM_USER_DIRECTORY_TOKEN],
+  exports: [IamAuthService, SystemConfigService, IAM_USER_DIRECTORY_TOKEN],
 })
 export class IamModule {}

@@ -25,7 +25,17 @@ services:
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_ALLOWED_DOMAINS
-        value: ictu.edu.vn,gmail.com
+        value: ictu.edu.vn
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        value: UniLMS ICTU <no-reply@ictu.edu.vn>
       - key: REDIS_URL
         sync: false
       - key: MINIO_ENDPOINT

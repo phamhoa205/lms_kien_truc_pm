@@ -366,6 +366,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_submission_records_idempotency
   ON assignment_schema.submission_records (idempotency_key)
   WHERE idempotency_key IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS iam_schema.system_configs (
+  config_key VARCHAR(128) PRIMARY KEY,
+  config_value TEXT NOT NULL,
+  category VARCHAR(64) NOT NULL DEFAULT 'OPERATIONS',
+  description TEXT NOT NULL DEFAULT '',
+  updated_by VARCHAR(128),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO iam_schema.system_configs (config_key, config_value, category, description, updated_by)
+VALUES
+  ('allowed_email_domain', 'ictu.edu.vn', 'AUTH', 'Tên miền email nhà trường bắt buộc cho đăng nhập mật khẩu/SSO.', 'system'),
+  ('google_oauth_enabled', 'true', 'AUTH', 'Bật/tắt đăng nhập bằng tài khoản Google OAuth 2.0 / OIDC.', 'system'),
+  ('google_allowed_domains', 'ictu.edu.vn', 'AUTH', 'Danh sách tên miền được phép đăng nhập Google (phân cách bằng dấu phẩy).', 'system'),
+  ('mfa_required_for_privileged', 'false', 'AUTH', 'Bắt buộc xác thực MFA OTP 6 số cho Giảng viên và Quản trị viên.', 'system'),
+  ('max_upload_size_mb', '15', 'SUBMISSION', 'Dung lượng tối đa (MB) cho mỗi tệp bài nộp của sinh viên.', 'system'),
+  ('allowed_file_extensions', '.pdf,.docx,.zip,.txt,.ts,.java,.py', 'SUBMISSION', 'Danh sách đuôi tệp được phép nộp bài (phân cách bằng dấu phẩy).', 'system'),
+  ('reminder_hours_before', '24,2', 'NOTIFICATION', 'Các mốc giờ trước hạn nộp bài để gửi nhắc hạn tự động (VD: 24,2).', 'system'),
+  ('smtp_enabled', 'true', 'NOTIFICATION', 'Bật/tắt gửi email thông báo tự động qua SMTP Adapter.', 'system'),
+  ('maintenance_mode', 'false', 'OPERATIONS', 'Bật chế độ bảo trì hệ thống (tạm dừng thao tác ghi của người dùng).', 'system')
+ON CONFLICT (config_key) DO NOTHING;
+
 -- Schema-isolated DB roles (RSK-01: prevent accidental cross-schema SQL JOINs in production)
 -- Default 'unilms' superuser remains intact for local development and seed scripts.
 DO $$

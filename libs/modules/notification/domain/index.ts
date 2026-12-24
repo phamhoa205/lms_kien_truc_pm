@@ -1,6 +1,8 @@
 import { BaseEntity } from '@unilms/building-blocks/domain';
 import { NotificationDto } from '../contracts';
 
+export * from './email.adapter.interface';
+
 export class NotificationEntity extends BaseEntity<string> {
   constructor(
     id: string,

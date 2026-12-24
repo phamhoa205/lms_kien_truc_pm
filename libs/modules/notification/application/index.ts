@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { randomUUID } from 'crypto';
 import { EVENT_BUS_TOKEN, IEventBus } from '@unilms/building-blocks/event-bus';
@@ -9,10 +9,20 @@ import {
   SubmissionReceivedEventPayload,
 } from '@unilms/assignment/contracts';
 import { FORUM_EVENTS, ForumRepliedEventPayload } from '@unilms/forum/contracts';
-import { IAM_EVENTS, IamUserAuthenticatedPayload } from '@unilms/iam/contracts';
+import {
+  IAM_EVENTS,
+  IAM_USER_DIRECTORY_TOKEN,
+  IIamUserDirectory,
+  IamUserAuthenticatedPayload,
+} from '@unilms/iam/contracts';
 import { ExamSubmittedEventPayload, QUIZ_EVENTS } from '@unilms/quiz/contracts';
 import { DeadlineReminderItem, NotificationDto } from '../contracts';
-import { NotificationEntity } from '../domain';
+import {
+  EMAIL_ADAPTER_TOKEN,
+  EmailSendResult,
+  IEmailAdapter,
+  NotificationEntity,
+} from '../domain';
 import { NotificationRepository } from '../infrastructure';
 
 const ADMIN_USER_ID = '11111111-1111-4111-8111-111111111101';
@@ -27,6 +37,12 @@ export class NotificationService implements OnModuleInit {
     private readonly repo: NotificationRepository,
     @Inject(EVENT_BUS_TOKEN)
     private readonly eventBus: IEventBus,
+    @Optional()
+    @Inject(EMAIL_ADAPTER_TOKEN)
+    private readonly emailAdapter?: IEmailAdapter,
+    @Optional()
+    @Inject(IAM_USER_DIRECTORY_TOKEN)
+    private readonly userDirectory?: IIamUserDirectory,
   ) {}
 
   public async onModuleInit(): Promise<void> {
@@ -45,24 +61,20 @@ export class NotificationService implements OnModuleInit {
     await this.eventBus.subscribe<SubmissionReceivedEventPayload>(
       ASSIGNMENT_EVENTS.SUBMISSION_RECEIVED,
       async (event) => {
-        await this.createNotification(
-          event.payload.studentId,
-          'ASSIGNMENT',
-          'Đã tiếp nhận bài nộp',
-          `Hệ thống đã tiếp nhận bài nộp #${event.payload.submissionId} (SHA-256: ${event.payload.clientSha256.slice(0, 12)}...). Đang đối soát an toàn.`,
-        );
+        const title = 'Đã tiếp nhận bài nộp';
+        const msg = `Hệ thống đã tiếp nhận bài nộp #${event.payload.submissionId} (SHA-256: ${event.payload.clientSha256.slice(0, 12)}...). Đang đối soát an toàn.`;
+        await this.createNotification(event.payload.studentId, 'ASSIGNMENT', title, msg);
+        await this.dispatchEmailForUser(event.payload.studentId, `[UniLMS] ${title}`, msg);
       },
     );
 
     await this.eventBus.subscribe<ScorePublishedEventPayload>(
       ASSIGNMENT_EVENTS.SCORE_PUBLISHED,
       async (event) => {
-        await this.createNotification(
-          event.payload.studentId,
-          'GRADE',
-          'Đã công bố điểm bài tập',
-          `Bài nộp #${event.payload.submissionId} lớp ${event.payload.courseOfferingId} đạt ${event.payload.score}/10.`,
-        );
+        const title = 'Đã công bố điểm bài tập';
+        const msg = `Bài nộp #${event.payload.submissionId} lớp ${event.payload.courseOfferingId} đạt ${event.payload.score}/10.`;
+        await this.createNotification(event.payload.studentId, 'GRADE', title, msg);
+        await this.dispatchEmailForUser(event.payload.studentId, `[UniLMS] ${title}`, msg);
       },
     );
 
@@ -81,12 +93,12 @@ export class NotificationService implements OnModuleInit {
     await this.eventBus.subscribe<ExamSubmittedEventPayload>(
       QUIZ_EVENTS.EXAM_SUBMITTED,
       async (event) => {
-        await this.createNotification(
-          event.payload.studentId,
-          'EXAM',
-          event.payload.autoSubmitted ? 'Hệ thống đã tự động thu bài thi' : 'Đã nộp bài thi thành công',
-          `Bài thi lớp ${event.payload.courseOfferingId} đạt ${event.payload.score}/${event.payload.maxScore} điểm.`,
-        );
+        const title = event.payload.autoSubmitted
+          ? 'Hệ thống đã tự động thu bài thi'
+          : 'Đã nộp bài thi thành công';
+        const msg = `Bài thi lớp ${event.payload.courseOfferingId} đạt ${event.payload.score}/${event.payload.maxScore} điểm.`;
+        await this.createNotification(event.payload.studentId, 'EXAM', title, msg);
+        await this.dispatchEmailForUser(event.payload.studentId, `[UniLMS] ${title}`, msg);
       },
     );
 
@@ -128,12 +140,10 @@ export class NotificationService implements OnModuleInit {
         if (this.sentReminderKeys.has(key)) continue;
         this.sentReminderKeys.add(key);
 
-        await this.createNotification(
-          studentId,
-          'DEADLINE_REMINDER',
-          `Nhắc hạn nộp bài (${windowLabel === '2H' ? 'còn < 2 giờ' : 'còn < 24 giờ'})`,
-          `Bài tập "${item.title}" lớp ${item.courseOfferingId} sắp hết hạn lúc ${item.dueAt}.`,
-        );
+        const title = `Nhắc hạn nộp bài (${windowLabel === '2H' ? 'còn < 2 giờ' : 'còn < 24 giờ'})`;
+        const msg = `Bài tập "${item.title}" lớp ${item.courseOfferingId} sắp hết hạn lúc ${item.dueAt}.`;
+        await this.createNotification(studentId, 'DEADLINE_REMINDER', title, msg);
+        await this.dispatchEmailForUser(studentId, `[UniLMS] ${title}`, msg);
         sentCount += 1;
       }
     }
@@ -156,6 +166,47 @@ export class NotificationService implements OnModuleInit {
 
   public getStats(): { totalNotifications: number } {
     return { totalNotifications: this.repo.countAll() };
+  }
+
+  public async sendTestEmail(toEmail: string, actorEmail?: string): Promise<EmailSendResult> {
+    if (!this.emailAdapter) {
+      return {
+        sent: false,
+        skipped: true,
+        reason: 'IEmailAdapter chưa được đăng ký.',
+      };
+    }
+
+    const now = new Date().toLocaleString('vi-VN');
+    return this.emailAdapter.sendMail({
+      to: toEmail.trim(),
+      subject: '[UniLMS] Email kiểm thử cấu hình SMTP / Mailpit',
+      text: `Xin chào,\n\nĐây là email thử nghiệm được gửi từ trang Cấu hình hệ thống UniLMS bởi ${actorEmail ?? 'Admin'} lúc ${now}.\n\nHệ thống UniLMS — ICTU.`,
+      html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1e293b">
+        <h3 style="color:#1E62B5;margin-bottom:8px">UniLMS — Kiểm thử gửi Email (SMTP Adapter)</h3>
+        <p>Đây là email thử nghiệm được gửi từ bảng điều khiển <strong>Cấu hình hệ thống</strong> bởi <code>${actorEmail ?? 'Admin'}</code> lúc <strong>${now}</strong>.</p>
+        <p style="font-size:12px;color:#64748b">Hệ thống Quản lý Học tập Trực tuyến Đại học UniLMS (ICTU).</p>
+      </div>`,
+    });
+  }
+
+  private async dispatchEmailForUser(
+    userId: string,
+    subject: string,
+    text: string,
+  ): Promise<void> {
+    if (!this.emailAdapter || !this.userDirectory) return;
+    try {
+      const user = await this.userDirectory.findUserSummaryById(userId);
+      if (!user?.email) return;
+      await this.emailAdapter.sendMail({
+        to: user.email,
+        subject,
+        text,
+      });
+    } catch (err) {
+      this.logger.warn(`Email dispatch skipped for user=${userId}: ${(err as Error).message}`);
+    }
   }
 
   private async createNotification(

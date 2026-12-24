@@ -84,6 +84,14 @@ services:
       timeout: 5s
       retries: 6
 
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: unilms-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
   api-monolith:
     profiles: ["app"]
     build:

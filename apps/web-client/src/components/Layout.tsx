@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -17,7 +18,7 @@ import { NotificationItem, UserProfile } from '../types';
 export interface NavItem {
   id: string;
   label: string;
-  icon: 'dashboard' | 'courses' | 'security';
+  icon: 'dashboard' | 'courses' | 'security' | 'settings';
 }
 
 export function Layout({
@@ -80,6 +81,7 @@ export function Layout({
   const renderIcon = (icon: NavItem['icon']) => {
     if (icon === 'courses') return <BookOpen className="h-4 w-4" />;
     if (icon === 'security') return <ShieldAlert className="h-4 w-4" />;
+    if (icon === 'settings') return <Settings className="h-4 w-4" />;
     return <LayoutDashboard className="h-4 w-4" />;
   };
 

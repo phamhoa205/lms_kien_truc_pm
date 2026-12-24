@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Database,
+  Mail,
   Plus,
   RefreshCw,
+  Save,
   Search,
   Server,
+  Settings,
   ShieldAlert,
   Trash2,
   UserCheck,
@@ -38,13 +41,51 @@ interface HealthSelfTestResponse {
   };
 }
 
+interface SystemConfigItem {
+  configKey: string;
+  configValue: string;
+  category: 'AUTH' | 'SUBMISSION' | 'NOTIFICATION' | 'OPERATIONS';
+  description: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+const CONFIG_CATEGORY_META: Record<
+  SystemConfigItem['category'],
+  { title: string; subtitle: string }
+> = {
+  AUTH: {
+    title: 'Xác thực & Domain',
+    subtitle: 'Tên miền email @ictu.edu.vn, Google OAuth 2.0 và chính sách MFA.',
+  },
+  SUBMISSION: {
+    title: 'Nộp bài & Tệp',
+    subtitle: 'Giới hạn dung lượng và danh sách định dạng tệp được phép nộp.',
+  },
+  NOTIFICATION: {
+    title: 'Thông báo & Email',
+    subtitle: 'Mốc giờ nhắc hạn nộp bài tự động và trạng thái gửi email SMTP.',
+  },
+  OPERATIONS: {
+    title: 'Vận hành',
+    subtitle: 'Chế độ bảo trì và các tham số vận hành toàn hệ thống.',
+  },
+};
+
+const BOOLEAN_CONFIG_KEYS = new Set([
+  'google_oauth_enabled',
+  'mfa_required_for_privileged',
+  'smtp_enabled',
+  'maintenance_mode',
+]);
+
 export function AdminDashboard({
   token,
   activeSection,
   onToast,
 }: {
   token: string;
-  activeSection: 'overview' | 'security';
+  activeSection: 'overview' | 'security' | 'configs';
   onToast: (type: 'success' | 'error' | 'info', title: string, message?: string) => void;
 }) {
   const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
@@ -88,6 +129,36 @@ export function AdminDashboard({
   } | null>(null);
   const [simulatingIdor, setSimulatingIdor] = useState(false);
 
+  // System Configs & Test Email states
+  const [systemConfigs, setSystemConfigs] = useState<SystemConfigItem[]>([]);
+  const [configDrafts, setConfigDrafts] = useState<Record<string, string>>({});
+  const [configErrors, setConfigErrors] = useState<Record<string, string>>({});
+  const [savingConfigs, setSavingConfigs] = useState(false);
+  const [testEmailTarget, setTestEmailTarget] = useState('sv01@ictu.edu.vn');
+  const [testEmailError, setTestEmailError] = useState<string | null>(null);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [testEmailResult, setTestEmailResult] = useState<{
+    sent: boolean;
+    skipped?: boolean;
+    messageId?: string;
+    reason?: string;
+  } | null>(null);
+
+  const loadSystemConfigs = async () => {
+    try {
+      const res = await apiFetch<SystemConfigItem[]>('/api/admin/configs', { token });
+      setSystemConfigs(res.data);
+      const drafts: Record<string, string> = {};
+      for (const item of res.data) {
+        drafts[item.configKey] = item.configValue;
+      }
+      setConfigDrafts(drafts);
+      setConfigErrors({});
+    } catch {
+      // ignore on overview load
+    }
+  };
+
   const loadAll = async () => {
     try {
       const [dashRes, usersRes, semRes, courseRes, healthRes] = await Promise.all([
@@ -126,7 +197,121 @@ export function AdminDashboard({
   useEffect(() => {
     void loadAll();
     void loadAuditLogs();
+    void loadSystemConfigs();
   }, [token]);
+
+  const validateSingleConfig = (key: string, value: string): string | null => {
+    const trimmed = value.trim();
+    if (!trimmed) return 'Giá trị không được để trống.';
+    if (BOOLEAN_CONFIG_KEYS.has(key) && trimmed !== 'true' && trimmed !== 'false') {
+      return "Chỉ chấp nhận 'true' hoặc 'false'.";
+    }
+    if (key === 'max_upload_size_mb') {
+      const n = Number(trimmed);
+      if (!Number.isInteger(n) || n < 1 || n > 100) {
+        return 'Phải là số nguyên từ 1 đến 100 (MB).';
+      }
+    }
+    if (key === 'reminder_hours_before') {
+      const parts = trimmed.split(',').map((s) => Number(s.trim()));
+      if (parts.length === 0 || parts.some((n) => !Number.isFinite(n) || n <= 0 || n > 168)) {
+        return 'Nhập các số dương (1–168) cách nhau dấu phẩy, VD: 24,2.';
+      }
+    }
+    if (key === 'allowed_file_extensions') {
+      const exts = trimmed.split(',').map((s) => s.trim());
+      if (exts.some((e) => !e.startsWith('.') || e.length < 2)) {
+        return 'Định dạng hợp lệ bắt đầu bằng dấu chấm, VD: .pdf,.docx,.zip.';
+      }
+    }
+    return null;
+  };
+
+  const handleSaveSystemConfigs = async () => {
+    const nextErrors: Record<string, string> = {};
+    const payloadItems: Array<{ configKey: string; configValue: string }> = [];
+
+    for (const cfg of systemConfigs) {
+      const val = configDrafts[cfg.configKey] ?? cfg.configValue;
+      const err = validateSingleConfig(cfg.configKey, val);
+      if (err) {
+        nextErrors[cfg.configKey] = err;
+      } else {
+        payloadItems.push({ configKey: cfg.configKey, configValue: val.trim() });
+      }
+    }
+
+    setConfigErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      onToast('error', 'Dữ liệu cấu hình chưa hợp lệ', 'Vui lòng kiểm tra các ô đang báo lỗi.');
+      return;
+    }
+
+    setSavingConfigs(true);
+    try {
+      const res = await apiFetch<{ updatedCount: number; items: SystemConfigItem[] }>(
+        '/api/admin/configs',
+        {
+          method: 'PUT',
+          token,
+          body: { items: payloadItems },
+        },
+      );
+      setSystemConfigs(res.data.items);
+      const nextDrafts: Record<string, string> = {};
+      for (const item of res.data.items) {
+        nextDrafts[item.configKey] = item.configValue;
+      }
+      setConfigDrafts(nextDrafts);
+      onToast(
+        'success',
+        'Đã lưu cấu hình hệ thống',
+        res.data.updatedCount > 0
+          ? `Cập nhật ${res.data.updatedCount} mục và đã ghi SecurityAuditLogs.`
+          : 'Không có mục nào thay đổi.',
+      );
+      await loadAuditLogs();
+    } catch (err) {
+      onToast('error', 'Lưu cấu hình thất bại', (err as Error).message);
+    } finally {
+      setSavingConfigs(false);
+    }
+  };
+
+  const handleSendTestEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = testEmailTarget.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
+      setTestEmailError('Vui lòng nhập địa chỉ email hợp lệ.');
+      return;
+    }
+    setTestEmailError(null);
+    setSendingTestEmail(true);
+    setTestEmailResult(null);
+    try {
+      const res = await apiFetch<{
+        sent: boolean;
+        skipped?: boolean;
+        messageId?: string;
+        reason?: string;
+      }>('/api/admin/configs/test-email', {
+        method: 'POST',
+        token,
+        body: { toEmail: target },
+      });
+      setTestEmailResult(res.data);
+      if (res.data.sent) {
+        onToast('success', 'Đã gửi email thử nghiệm', `Kiểm tra hộp thư đến tại ${target} (hoặc Mailpit :8025).`);
+      } else {
+        onToast('info', 'Email fallback an toàn', res.data.reason ?? 'Đã bỏ qua gửi SMTP.');
+      }
+      await loadAuditLogs();
+    } catch (err) {
+      onToast('error', 'Gửi email thử nghiệm thất bại', (err as Error).message);
+    } finally {
+      setSendingTestEmail(false);
+    }
+  };
 
   // Real IDOR Simulation: obtain Student JWT -> call PUT /api/grades/sub-demo-001 -> expect 403 + AuditLog < 500ms
   const handleSimulateIdorAttack = async () => {
@@ -311,6 +496,211 @@ export function AdminDashboard({
       u.globalRole.toLowerCase().includes(q);
     return matchesRole && matchesQuery;
   });
+
+  if (activeSection === 'configs') {
+    const categories: SystemConfigItem['category'][] = [
+      'AUTH',
+      'SUBMISSION',
+      'NOTIFICATION',
+      'OPERATIONS',
+    ];
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+              <Settings className="h-5 w-5 text-[#1E62B5]" />
+              Cấu hình hệ thống
+            </h1>
+            <p className="text-sm text-slate-600">
+              Quản trị tham số vận hành (<code className="font-mono">iam_schema.system_configs</code>) — mọi thay đổi đều ghi nhận vào SecurityAuditLogs.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadSystemConfigs()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-[#F8FAFC]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Tải lại
+            </button>
+            <button
+              type="button"
+              disabled={savingConfigs}
+              onClick={() => void handleSaveSystemConfigs()}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#1E62B5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#174E93] disabled:opacity-60"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingConfigs ? 'Đang lưu...' : 'Lưu cấu hình'}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-5 lg:grid-cols-2">
+          {categories.map((cat) => {
+            const items = systemConfigs.filter((c) => c.category === cat);
+            const meta = CONFIG_CATEGORY_META[cat];
+            return (
+              <div
+                key={cat}
+                className="rounded-lg border border-[#E2E8F0] bg-white shadow-sm"
+              >
+                <div className="border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+                  <h2 className="text-sm font-bold text-slate-900">{meta.title}</h2>
+                  <p className="text-xs text-slate-500">{meta.subtitle}</p>
+                </div>
+                <div className="divide-y divide-[#E2E8F0] p-4 space-y-3">
+                  {items.map((cfg) => {
+                    const currentVal = configDrafts[cfg.configKey] ?? cfg.configValue;
+                    const err = configErrors[cfg.configKey];
+                    const isBool = BOOLEAN_CONFIG_KEYS.has(cfg.configKey);
+
+                    return (
+                      <div key={cfg.configKey} className="pt-3 first:pt-0">
+                        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                          <label className="font-mono text-xs font-semibold text-slate-800">
+                            {cfg.configKey}
+                          </label>
+                          {cfg.updatedBy && (
+                            <span className="text-[11px] text-slate-400">
+                              Cập nhật bởi {cfg.updatedBy}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-500">{cfg.description}</p>
+
+                        {isBool ? (
+                          <div className="mt-2 inline-flex rounded-md border border-[#E2E8F0] bg-[#F8FAFC] p-0.5">
+                            {(['true', 'false'] as const).map((opt) => (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => {
+                                  setConfigDrafts((prev) => ({
+                                    ...prev,
+                                    [cfg.configKey]: opt,
+                                  }));
+                                  setConfigErrors((prev) => {
+                                    const copy = { ...prev };
+                                    delete copy[cfg.configKey];
+                                    return copy;
+                                  });
+                                }}
+                                className={`rounded px-3 py-1 text-xs font-semibold transition-colors ${
+                                  currentVal === opt
+                                    ? 'bg-[#1E62B5] text-white'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {opt === 'true' ? 'Bật (true)' : 'Tắt (false)'}
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <input
+                            type="text"
+                            value={currentVal}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              setConfigDrafts((prev) => ({
+                                ...prev,
+                                [cfg.configKey]: next,
+                              }));
+                              const validationMsg = validateSingleConfig(cfg.configKey, next);
+                              setConfigErrors((prev) => {
+                                const copy = { ...prev };
+                                if (validationMsg) copy[cfg.configKey] = validationMsg;
+                                else delete copy[cfg.configKey];
+                                return copy;
+                              });
+                            }}
+                            className={`mt-1.5 w-full rounded-md border px-3 py-1.5 text-xs focus:outline-none ${
+                              err
+                                ? 'border-red-500 focus:border-red-600'
+                                : 'border-[#E2E8F0] focus:border-[#1E62B5]'
+                            }`}
+                          />
+                        )}
+                        {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Test Email Adapter (SMTP / Mailpit) */}
+        <div className="rounded-lg border border-[#E2E8F0] bg-white p-4 shadow-sm">
+          <div className="flex items-start gap-2.5">
+            <Mail className="mt-0.5 h-5 w-5 text-[#1E62B5]" />
+            <div className="flex-1">
+              <h2 className="text-sm font-bold text-slate-900">
+                Gửi email thử nghiệm (SMTP / Mailpit Adapter)
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Kiểm tra kết nối <code className="font-mono">IEmailAdapter</code> tới Mailpit cục bộ (<code className="font-mono">http://localhost:8025</code>) hoặc máy chủ SMTP Cloud. Nếu chưa cấu hình <code className="font-mono">SMTP_HOST</code>, hệ thống tự fallback an toàn không làm gián đoạn request.
+              </p>
+
+              <form
+                onSubmit={handleSendTestEmail}
+                className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-start"
+              >
+                <div className="flex-1">
+                  <input
+                    type="email"
+                    value={testEmailTarget}
+                    onChange={(e) => setTestEmailTarget(e.target.value)}
+                    placeholder="sv01@ictu.edu.vn"
+                    className={`w-full rounded-md border px-3 py-2 text-xs focus:outline-none ${
+                      testEmailError
+                        ? 'border-red-500 focus:border-red-600'
+                        : 'border-[#E2E8F0] focus:border-[#1E62B5]'
+                    }`}
+                  />
+                  {testEmailError && (
+                    <p className="mt-1 text-xs text-red-600">{testEmailError}</p>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={sendingTestEmail}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1E62B5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#174E93] disabled:opacity-60"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  {sendingTestEmail ? 'Đang gửi...' : 'Gửi email thử nghiệm'}
+                </button>
+              </form>
+
+              {testEmailResult && (
+                <div
+                  className={`mt-3 rounded-md border px-3 py-2 text-xs ${
+                    testEmailResult.sent
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  {testEmailResult.sent ? (
+                    <>
+                      <strong>Gửi thành công!</strong> Message-ID:{' '}
+                      <code className="font-mono">{testEmailResult.messageId}</code>
+                    </>
+                  ) : (
+                    <>
+                      <strong>Fallback an toàn:</strong> {testEmailResult.reason}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (activeSection === 'security') {
     return (
