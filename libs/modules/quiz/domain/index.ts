@@ -37,7 +37,8 @@ function shuffleOrderGuaranteed(items: string[]): string[] {
 function toGeneratedQuestion(q: QuestionBankItemDto, shuffleOptions: boolean): GeneratedExamQuestionDto {
   const qType: QuestionType = q.questionType ?? 'SINGLE';
   const rawOptions = q.payloadJson?.options ?? q.options ?? [];
-  const options = shuffleOptions ? fisherYatesShuffle(rawOptions) : [...rawOptions];
+  // Keep A, B, C, D options strictly in their original order
+  const options = [...rawOptions];
 
   const base: GeneratedExamQuestionDto = {
     questionId: q.id,

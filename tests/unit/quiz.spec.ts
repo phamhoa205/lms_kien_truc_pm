@@ -51,7 +51,12 @@ describe('Quiz Domain & Application (Exam Shuffling Strategy, Redis Write-Behind
     expect(fixed).toBeInstanceOf(FixedOrderExamStrategy);
     expect(random).toBeInstanceOf(RandomShuffledExamStrategy);
     expect(fixed.generate(bank, 2)).toHaveLength(2);
-    expect(random.generate(bank, 2)).toHaveLength(2);
+    const shuffled = random.generate(bank, 2);
+    expect(shuffled).toHaveLength(2);
+    for (const q of shuffled) {
+      const ids = q.options.map((o) => o.id);
+      expect(ids).toEqual([...ids].sort());
+    }
   });
 
   it('should support Redis Write-Behind autosave, instant resume, submit, and ExamSubmittedEvent', async () => {
