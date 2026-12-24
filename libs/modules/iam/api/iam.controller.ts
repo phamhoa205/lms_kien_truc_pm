@@ -59,7 +59,10 @@ export class IamController {
   ) {
     const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ?? req.ip ?? '127.0.0.1';
     const userAgent = req.headers?.['user-agent'] ?? null;
-    return this.authService.loginWithGoogle(dto.idToken, { ip, userAgent });
+    return this.authService.loginWithGoogle(
+      { idToken: dto.idToken, accessToken: dto.accessToken },
+      { ip, userAgent },
+    );
   }
 
   @Post('auth/mfa/verify')

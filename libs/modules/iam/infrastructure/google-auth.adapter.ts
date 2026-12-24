@@ -56,4 +56,64 @@ export class GoogleAuthAdapter implements IGoogleAuthAdapter {
       );
     }
   }
+
+  public async verifyAccessToken(accessToken: string): Promise<GoogleIdentityProfile> {
+    const clientId = (
+      this.config?.get<string>('GOOGLE_CLIENT_ID') ??
+      process.env.GOOGLE_CLIENT_ID ??
+      ''
+    ).trim();
+
+    if (!clientId) {
+      throw new ServiceUnavailableException(
+        'Chưa cấu hình GOOGLE_CLIENT_ID trên máy chủ.',
+      );
+    }
+
+    try {
+      const response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: {
+          Authorization: `Bearer ${accessToken.trim()}`,
+        },
+      });
+
+      if (!response.ok) {
+        throw new UnauthorizedException(
+          `Google từ chối Access Token (HTTP ${response.status}). Vui lòng thử đăng nhập lại.`,
+        );
+      }
+
+      const payload = (await response.json()) as {
+        sub?: string;
+        email?: string;
+        name?: string;
+        email_verified?: boolean;
+        picture?: string;
+      };
+
+      if (!payload.sub || !payload.email) {
+        throw new UnauthorizedException(
+          'Google UserInfo không trả về thông tin định danh (sub/email) hợp lệ.',
+        );
+      }
+
+      return {
+        sub: payload.sub,
+        email: payload.email.trim().toLowerCase(),
+        name: payload.name?.trim() || payload.email.split('@')[0] || 'UniLMS Student',
+        emailVerified: Boolean(payload.email_verified),
+        picture: payload.picture,
+      };
+    } catch (err) {
+      if (
+        err instanceof ServiceUnavailableException ||
+        err instanceof UnauthorizedException
+      ) {
+        throw err;
+      }
+      throw new UnauthorizedException(
+        `Xác thực Google Access Token thất bại: ${(err as Error).message}`,
+      );
+    }
+  }
 }

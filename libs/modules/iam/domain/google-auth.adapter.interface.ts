@@ -14,4 +14,5 @@ export interface GoogleIdentityProfile {
  */
 export interface IGoogleAuthAdapter {
   verifyIdToken(idToken: string): Promise<GoogleIdentityProfile>;
+  verifyAccessToken?(accessToken: string): Promise<GoogleIdentityProfile>;
 }

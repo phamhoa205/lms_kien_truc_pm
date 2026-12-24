@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { GraduationCap, KeyRound, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { AuthResponse, UserProfile } from '../types';
@@ -7,15 +7,20 @@ declare global {
   interface Window {
     google?: {
       accounts?: {
-        id?: {
-          initialize: (options: {
+        oauth2?: {
+          initTokenClient: (config: {
             client_id: string;
-            callback: (response: { credential?: string }) => void;
-          }) => void;
-          renderButton: (
-            parent: HTMLElement,
-            options: Record<string, unknown>,
-          ) => void;
+            scope: string;
+            prompt?: string;
+            callback: (response: {
+              access_token?: string;
+              error?: string;
+              error_description?: string;
+            }) => void;
+            error_callback?: (error: { type?: string; message?: string }) => void;
+          }) => {
+            requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+          };
         };
       };
     };
@@ -25,6 +30,29 @@ declare global {
 const GOOGLE_CLIENT_ID = (
   (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? ''
 ).trim();
+
+function GoogleLogoSvg() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.29A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.29v-3.1H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1c.95-2.84 3.6-4.94 6.72-4.94z"
+      />
+    </svg>
+  );
+}
 
 const DEMO_ACCOUNTS = [
   { label: 'Sinh viên: Lê Minh Tuấn', role: 'STUDENT', email: 'sv01@ictu.edu.vn' },
@@ -51,8 +79,8 @@ export function LoginPage({
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
+  const [googleReady, setGoogleReady] = useState(false);
   const [googleScriptError, setGoogleScriptError] = useState(false);
-  const googleBtnRef = useRef<HTMLDivElement | null>(null);
 
   const handleAuthResponse = useCallback(
     (data: AuthResponse) => {
@@ -72,15 +100,15 @@ export function LoginPage({
     [onAuthenticated, onToast],
   );
 
-  const handleGoogleCredential = useCallback(
-    async (idToken: string) => {
+  const handleGoogleAccessToken = useCallback(
+    async (accessToken: string) => {
       setGoogleError(null);
       setGoogleLoading(true);
       setLoading(true);
       try {
         const res = await apiFetch<AuthResponse>('/api/v1/iam/auth/google', {
           method: 'POST',
-          body: { idToken },
+          body: { accessToken },
         });
         handleAuthResponse(res.data);
       } catch (err) {
@@ -96,58 +124,95 @@ export function LoginPage({
   );
 
   useEffect(() => {
-    if (!GOOGLE_CLIENT_ID || mfaChallengeId) return;
+    if (!GOOGLE_CLIENT_ID) return;
 
-    const initGoogleButton = () => {
-      const gsi = window.google?.accounts?.id;
-      const container = googleBtnRef.current;
-      if (!gsi || !container) return;
-
-      container.innerHTML = '';
-      gsi.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        callback: (response) => {
-          if (response.credential) {
-            void handleGoogleCredential(response.credential);
-          }
-        },
-      });
-      gsi.renderButton(container, {
-        theme: 'outline',
-        size: 'large',
-        text: 'signin_with',
-        shape: 'rectangular',
-        width: 360,
-        locale: 'vi',
-      });
-    };
-
-    if (window.google?.accounts?.id) {
-      initGoogleButton();
+    if (window.google?.accounts?.oauth2) {
+      setGoogleReady(true);
       return;
     }
 
     const existing = document.querySelector<HTMLScriptElement>(
       'script[src="https://accounts.google.com/gsi/client"]',
     );
+    const onLoad = () => {
+      if (window.google?.accounts?.oauth2) {
+        setGoogleReady(true);
+        setGoogleScriptError(false);
+      }
+    };
+    const onError = () => {
+      setGoogleScriptError(true);
+    };
+
     if (existing) {
-      existing.addEventListener('load', initGoogleButton);
-      return () => existing.removeEventListener('load', initGoogleButton);
+      existing.addEventListener('load', onLoad);
+      existing.addEventListener('error', onError);
+      return () => {
+        existing.removeEventListener('load', onLoad);
+        existing.removeEventListener('error', onError);
+      };
     }
 
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.defer = true;
-    script.onload = initGoogleButton;
-    script.onerror = () => setGoogleScriptError(true);
+    script.addEventListener('load', onLoad);
+    script.addEventListener('error', onError);
     document.head.appendChild(script);
 
     return () => {
-      script.onload = null;
-      script.onerror = null;
+      script.removeEventListener('load', onLoad);
+      script.removeEventListener('error', onError);
     };
-  }, [handleGoogleCredential, mfaChallengeId]);
+  }, []);
+
+  const handleGoogleButtonClick = () => {
+    setGoogleError(null);
+    if (!GOOGLE_CLIENT_ID) {
+      setGoogleError('Chưa cấu hình biến môi trường VITE_GOOGLE_CLIENT_ID.');
+      return;
+    }
+    const oauth2 = window.google?.accounts?.oauth2;
+    if (!oauth2) {
+      setGoogleError('Không thể tải Google Identity Services. Vui lòng kiểm tra kết nối mạng.');
+      return;
+    }
+
+    setGoogleLoading(true);
+    const tokenClient = oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID,
+      scope: 'openid email profile',
+      prompt: 'select_account',
+      callback: (response) => {
+        if (response.error) {
+          const msg = response.error_description || `Google OAuth lỗi: ${response.error}`;
+          setGoogleLoading(false);
+          setGoogleError(msg);
+          onToast('error', 'Đăng nhập Google thất bại', msg);
+          return;
+        }
+        if (response.access_token) {
+          void handleGoogleAccessToken(response.access_token);
+        } else {
+          setGoogleLoading(false);
+          setGoogleError('Không nhận được mã xác thực (access_token) từ Google.');
+        }
+      },
+      error_callback: (err) => {
+        setGoogleLoading(false);
+        const msg =
+          err.type === 'popup_closed'
+            ? 'Bạn đã đóng cửa sổ chọn tài khoản Google trước khi hoàn tất.'
+            : err.type === 'popup_failed_to_open'
+              ? 'Trình duyệt đã chặn cửa sổ bật lên (popup) của Google. Vui lòng cho phép popup và thử lại.'
+              : err.message || 'Không thể mở cửa sổ đăng nhập Google.';
+        setGoogleError(msg);
+      },
+    });
+
+    tokenClient.requestAccessToken({ prompt: 'select_account' });
+  };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -338,20 +403,18 @@ export function LoginPage({
                 <div className="h-px flex-1 bg-[#E2E8F0]" />
               </div>
 
-              <div className="mb-3">
+              <div className="mb-3 space-y-2">
                 {GOOGLE_CLIENT_ID ? (
-                  <div className="space-y-2">
-                    <div
-                      ref={googleBtnRef}
-                      className={`flex min-h-[40px] w-full items-center justify-center ${
-                        googleLoading ? 'pointer-events-none opacity-60' : ''
-                      }`}
-                    />
-                    {googleLoading && (
-                      <p className="text-center text-xs font-medium text-[#1E62B5]">
-                        Đang xác thực tài khoản Google với máy chủ...
-                      </p>
-                    )}
+                  <>
+                    <button
+                      type="button"
+                      disabled={loading || googleLoading || (!googleReady && !googleScriptError)}
+                      onClick={handleGoogleButtonClick}
+                      className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <GoogleLogoSvg />
+                      <span>{googleLoading ? 'Đang xác thực Google...' : 'Google'}</span>
+                    </button>
                     {googleError && (
                       <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
                         <span className="font-semibold">Lỗi đăng nhập Google:</span> {googleError}
@@ -359,20 +422,21 @@ export function LoginPage({
                     )}
                     {googleScriptError && (
                       <p className="text-center text-[11px] text-slate-500">
-                        Không tải được Google Sign-In (đang ngoại tuyến) — vui lòng dùng đăng nhập ICTU hoặc tài khoản mẫu bên dưới.
+                        Không tải được Google Sign-In (đang ngoại tuyến) — vui lòng dùng form ICTU hoặc tài khoản mẫu bên dưới.
                       </p>
                     )}
-                  </div>
+                  </>
                 ) : (
-                  <div className="rounded-md border border-dashed border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-center">
+                  <div className="rounded-lg border border-dashed border-slate-200 bg-[#F8FAFC] px-3 py-2 text-center">
                     <button
                       type="button"
                       disabled
-                      className="inline-flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-md border border-[#E2E8F0] bg-white py-1.5 text-xs font-semibold text-slate-400"
+                      className="inline-flex w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white py-2 text-sm font-semibold text-slate-400"
                     >
-                      Đăng nhập bằng Google (OAuth 2.0 / OIDC)
+                      <GoogleLogoSvg />
+                      <span>Google</span>
                     </button>
-                    <p className="mt-1 text-[11px] text-slate-500">
+                    <p className="mt-1.5 text-[11px] text-slate-500">
                       Chưa cấu hình <code className="font-mono">VITE_GOOGLE_CLIENT_ID</code> — có thể dùng form ICTU hoặc tài khoản mẫu bên dưới.
                     </p>
                   </div>

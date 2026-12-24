@@ -4,6 +4,7 @@ import {
   IsEmail,
   IsEnum,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Length,
   Matches,
@@ -38,11 +39,20 @@ export class SsoMockLoginDto {
 
 export class GoogleLoginDto {
   @ApiProperty({
+    required: false,
     description: 'Google OIDC ID Token (credential) trả về từ Google Identity Services',
   })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  idToken!: string;
+  idToken?: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Google OAuth 2.0 Access Token trả về từ initTokenClient (select_account)',
+  })
+  @IsOptional()
+  @IsString()
+  accessToken?: string;
 }
 
 export class VerifyMfaDto {

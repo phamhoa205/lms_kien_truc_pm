@@ -89,14 +89,30 @@ export class IamAuthService implements IIamUserDirectory {
   }
 
   public async loginWithGoogle(
-    idToken: string,
+    tokenInput: string | { idToken?: string; accessToken?: string },
     meta?: { ip?: string; userAgent?: string | null },
   ): Promise<AuthTokenResponseDto> {
     if (!this.googleAuthAdapter) {
       throw new ServiceUnavailableException('Chưa cấu hình GOOGLE_CLIENT_ID trên máy chủ.');
     }
 
-    const profile = await this.googleAuthAdapter.verifyIdToken(idToken);
+    const idToken = typeof tokenInput === 'string' ? tokenInput.trim() : tokenInput.idToken?.trim();
+    const accessToken =
+      typeof tokenInput === 'string' ? undefined : tokenInput.accessToken?.trim();
+
+    if (!idToken && !accessToken) {
+      throw new BadRequestException('Cần cung cấp idToken hoặc accessToken từ Google.');
+    }
+
+    const profile = idToken
+      ? await this.googleAuthAdapter.verifyIdToken(idToken)
+      : this.googleAuthAdapter.verifyAccessToken
+        ? await this.googleAuthAdapter.verifyAccessToken(accessToken!)
+        : (() => {
+            throw new ServiceUnavailableException(
+              'GoogleAuthAdapter chưa hỗ trợ xác thực accessToken.',
+            );
+          })();
     const allowedDomains = (
       process.env.GOOGLE_ALLOWED_DOMAINS ?? 'ictu.edu.vn,gmail.com'
     )
