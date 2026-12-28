@@ -961,6 +961,7 @@ export function CourseDetailPage({
                           setViewingLesson(null);
                           setAiOpen(false);
                           setAiError(null);
+                          setExpandedCitationKeys({});
                         }}
                         className="rounded p-1 text-slate-500 hover:bg-slate-200"
                         aria-label="Đóng cửa sổ xem bài giảng"
@@ -1121,10 +1122,7 @@ export function CourseDetailPage({
 
                                 {msg.role === 'assistant' && msg.citations && msg.citations.length > 0 && (
                                   <div className="mt-1.5 w-full max-w-[92%] space-y-1.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                                        Nguồn trích dẫn:
-                                      </span>
+                                    <div className="flex flex-wrap items-center gap-1">
                                       {msg.citations.map((cit, idx) => {
                                         const cKey = `${msg.id}-${idx}`;
                                         const isExpanded = Boolean(expandedCitationKeys[cKey]);
@@ -1132,19 +1130,24 @@ export function CourseDetailPage({
                                           <button
                                             key={cKey}
                                             type="button"
+                                            title="Bấm để xem đoạn trích nguyên văn đối chiếu"
                                             onClick={() =>
                                               setExpandedCitationKeys((prev) => ({
                                                 ...prev,
                                                 [cKey]: !prev[cKey],
                                               }))
                                             }
-                                            className="inline-flex items-center gap-1 rounded border border-[#1E62B5]/30 bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold text-[#1E62B5] hover:bg-[#1E62B5] hover:text-white"
+                                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                                              isExpanded
+                                                ? 'border-[#1E62B5] bg-[#1E62B5] text-white'
+                                                : 'border-[#E2E8F0] bg-white text-slate-600 hover:border-[#1E62B5] hover:bg-[#EFF6FF] hover:text-[#1E62B5]'
+                                            }`}
                                           >
                                             <span>{cit.sourceLabel}</span>
                                             {isExpanded ? (
-                                              <ChevronUp className="h-3 w-3" />
+                                              <ChevronUp className="h-2.5 w-2.5" />
                                             ) : (
-                                              <ChevronDown className="h-3 w-3" />
+                                              <ChevronDown className="h-2.5 w-2.5" />
                                             )}
                                           </button>
                                         );
@@ -1157,10 +1160,24 @@ export function CourseDetailPage({
                                       return (
                                         <div
                                           key={`${cKey}-snippet`}
-                                          className="rounded border border-[#E2E8F0] bg-white p-2.5 text-[11px] text-slate-700"
+                                          className="rounded-md border border-[#E2E8F0] bg-white p-2.5 text-[11px] text-slate-700"
                                         >
-                                          <div className="mb-1 font-semibold text-[#1E62B5]">
-                                            Trích nguyên văn — {cit.sourceLabel}
+                                          <div className="mb-1 flex items-center justify-between">
+                                            <span className="font-semibold text-[#1E62B5]">
+                                              Trích nguyên văn — {cit.sourceLabel}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setExpandedCitationKeys((prev) => ({
+                                                  ...prev,
+                                                  [cKey]: false,
+                                                }))
+                                              }
+                                              className="text-[10px] text-slate-400 hover:text-slate-600"
+                                            >
+                                              Thu gọn
+                                            </button>
                                           </div>
                                           <p className="whitespace-pre-wrap break-words leading-relaxed">
                                             {cit.snippet}
