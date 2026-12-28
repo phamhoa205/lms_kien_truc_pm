@@ -1,5 +1,6 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { AuditLoggerService, JwtUserPayload } from '@unilms/building-blocks/security';
+import { ISystemConfigQuery, PublicSystemConfigDto } from '../contracts';
 import {
   ISystemConfigRepository,
   SYSTEM_CONFIG_REPOSITORY_TOKEN,
@@ -18,8 +19,13 @@ const BOOLEAN_KEYS = new Set([
   'maintenance_mode',
 ]);
 
+const CONFIG_CACHE_TTL_MS = 30_000;
+
 @Injectable()
-export class SystemConfigService {
+export class SystemConfigService implements ISystemConfigQuery {
+  private cachedMap: Record<string, string> | null = null;
+  private cacheExpiresAt = 0;
+
   constructor(
     @Inject(SYSTEM_CONFIG_REPOSITORY_TOKEN)
     private readonly repo: ISystemConfigRepository,
@@ -27,13 +33,62 @@ export class SystemConfigService {
     private readonly auditLogger: AuditLoggerService,
   ) {}
 
+  public invalidateCache(): void {
+    this.cachedMap = null;
+    this.cacheExpiresAt = 0;
+  }
+
   public async listConfigs(): Promise<SystemConfigItem[]> {
     return this.repo.findAll();
   }
 
+  public async getConfigMap(): Promise<Record<string, string>> {
+    if (this.cachedMap && Date.now() < this.cacheExpiresAt) {
+      return { ...this.cachedMap };
+    }
+    const items = await this.repo.findAll();
+    const map: Record<string, string> = {};
+    for (const item of items) {
+      map[item.configKey] = item.configValue;
+    }
+    this.cachedMap = map;
+    this.cacheExpiresAt = Date.now() + CONFIG_CACHE_TTL_MS;
+    return { ...map };
+  }
+
   public async getConfigValue(configKey: string): Promise<string | null> {
+    const map = await this.getConfigMap();
+    if (configKey in map) return map[configKey];
     const item = await this.repo.findByKey(configKey);
     return item ? item.configValue : null;
+  }
+
+  public async getPublicConfig(): Promise<PublicSystemConfigDto> {
+    const map = await this.getConfigMap();
+    const allowedEmailDomain = (
+      map.allowed_email_domain ||
+      process.env.ALLOWED_EMAIL_DOMAIN ||
+      'ictu.edu.vn'
+    )
+      .trim()
+      .toLowerCase();
+    const googleAllowedDomains = (
+      map.google_allowed_domains ||
+      process.env.GOOGLE_ALLOWED_DOMAINS ||
+      'ictu.edu.vn'
+    )
+      .split(',')
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean);
+
+    return {
+      googleOauthEnabled: (map.google_oauth_enabled ?? 'true').toLowerCase() !== 'false',
+      allowedEmailDomain,
+      googleAllowedDomains,
+      mfaRequiredForPrivileged:
+        (map.mfa_required_for_privileged ?? 'false').toLowerCase() === 'true',
+      maintenanceMode: (map.maintenance_mode ?? 'false').toLowerCase() === 'true',
+    };
   }
 
   public async updateConfigs(
@@ -75,6 +130,7 @@ export class SystemConfigService {
     }
 
     if (changes.length > 0) {
+      this.invalidateCache();
       await this.auditLogger.record({
         ip: meta?.ip ?? '127.0.0.1',
         userId: actor.sub,

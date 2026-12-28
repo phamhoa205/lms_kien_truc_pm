@@ -1,6 +1,11 @@
-import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import {
+  ExecutionContext,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
+import { MaintenanceGuard } from '../../apps/api-monolith/src/maintenance.guard';
 import { DatabaseService } from '@unilms/building-blocks/database';
 import { InMemoryEventBus } from '@unilms/building-blocks/event-bus';
 import { CircuitBreaker, CircuitBreakerOpenError } from '@unilms/building-blocks/resilience';
@@ -423,6 +428,95 @@ describe('IAM, Forum, Notification & Resilience Unit Tests', () => {
     else delete process.env.MFA_DEMO_PREVIEW;
     if (prevSmtpHost !== undefined) process.env.SMTP_HOST = prevSmtpHost;
     else delete process.env.SMTP_HOST;
+  });
+
+  it('should enforce runtime system_configs (google_oauth_enabled, mfa_required_for_privileged, smtp_enabled, maintenance_mode)', async () => {
+    const cfgRepo = new SystemConfigRepository();
+    const audit = new AuditLoggerService();
+    const cfgService = new SystemConfigService(cfgRepo, audit);
+    const adminActor: JwtUserPayload = {
+      sub: '11111111-1111-4111-8111-111111111101',
+      email: 'admin@ictu.edu.vn',
+      fullName: 'Admin',
+      globalRole: Role.ADMIN,
+      mfaVerified: true,
+      scopes: [],
+    };
+
+    // 1. google_oauth_enabled = false -> blocks POST /auth/google with 403
+    await cfgService.updateConfigs(
+      [
+        { configKey: 'google_oauth_enabled', configValue: 'false' },
+        { configKey: 'mfa_required_for_privileged', configValue: 'true' },
+        { configKey: 'smtp_enabled', configValue: 'false' },
+        { configKey: 'maintenance_mode', configValue: 'true' },
+      ],
+      adminActor,
+    );
+
+    const publicCfg = await cfgService.getPublicConfig();
+    expect(publicCfg.googleOauthEnabled).toBe(false);
+    expect(publicCfg.mfaRequiredForPrivileged).toBe(true);
+    expect(publicCfg.maintenanceMode).toBe(true);
+
+    const repo = new InMemoryUserRepository();
+    const jwt = new JwtService({ secret: 'unit-test-secret' });
+    const bus = new InMemoryEventBus();
+    const mockGoogle: IGoogleAuthAdapter = {
+      verifyIdToken: jest.fn(async () => ({
+        sub: 'sub-x',
+        email: 'sv01@ictu.edu.vn',
+        name: 'SV',
+        emailVerified: true,
+      })),
+    };
+    const iam = new IamAuthService(repo, jwt, bus, audit, undefined, mockGoogle, undefined, cfgService);
+
+    await expect(iam.loginWithGoogle('any-token')).rejects.toThrow(ForbiddenException);
+
+    // 2. mfa_required_for_privileged = true -> forces MFA on gv.tranthib (personal mfaEnabled=false) & blocks disabling MFA
+    const gv2Login = await iam.login('gv.tranthib@ictu.edu.vn', 'Ictu@2026');
+    expect(gv2Login.requiresMfa).toBe(true);
+    await expect(iam.toggleMfa('22222222-2222-4222-8222-222222222202', false)).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    // 3. smtp_enabled = false -> NotificationService skips email safely with reason smtp_disabled
+    const mockEmail = { sendMail: jest.fn(async () => ({ sent: true })) };
+    const dbMock = { isAvailable: () => false } as unknown as DatabaseService;
+    const notif = new NotificationService(
+      new NotificationRepository(dbMock),
+      bus,
+      mockEmail,
+      iam,
+      cfgService,
+    );
+    const skipRes = await notif.sendTestEmail('sv01@ictu.edu.vn', 'admin@ictu.edu.vn');
+    expect(skipRes.sent).toBe(false);
+    expect(skipRes.skipped).toBe(true);
+    expect(skipRes.reason).toContain('smtp_disabled');
+    expect(mockEmail.sendMail).not.toHaveBeenCalled();
+
+    // 4. MaintenanceGuard: blocks 503 for non-Admin write, allows GET, /api/health, /api/v1/iam/auth/*, and Admin write
+    const mGuard = new MaintenanceGuard(cfgService, jwt);
+    const makeHttpCtx = (method: string, url: string, role?: Role): ExecutionContext =>
+      ({
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method,
+            url,
+            user: role ? { sub: 'u', globalRole: role } : undefined,
+            headers: {},
+          }),
+        }),
+      }) as unknown as ExecutionContext;
+
+    expect(await mGuard.canActivate(makeHttpCtx('GET', '/api/courses', Role.STUDENT))).toBe(true);
+    expect(await mGuard.canActivate(makeHttpCtx('POST', '/api/v1/iam/auth/login'))).toBe(true);
+    expect(await mGuard.canActivate(makeHttpCtx('POST', '/api/courses', Role.ADMIN))).toBe(true);
+    await expect(
+      mGuard.canActivate(makeHttpCtx('POST', '/api/assignments', Role.INSTRUCTOR)),
+    ).rejects.toThrow(ServiceUnavailableException);
   });
 
   it('should open CircuitBreaker after failure threshold', async () => {

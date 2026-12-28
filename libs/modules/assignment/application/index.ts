@@ -17,7 +17,12 @@ import {
   Role,
 } from '@unilms/building-blocks/security';
 import { S3StorageService } from '@unilms/building-blocks/storage';
-import { IAM_USER_DIRECTORY_TOKEN, IIamUserDirectory } from '@unilms/iam/contracts';
+import {
+  IAM_USER_DIRECTORY_TOKEN,
+  IIamUserDirectory,
+  ISystemConfigQuery,
+  SYSTEM_CONFIG_QUERY_TOKEN,
+} from '@unilms/iam/contracts';
 import {
   ASSIGNMENT_EVENTS,
   AssignmentDto,
@@ -59,6 +64,9 @@ export class AssignmentService implements OnModuleInit {
     @Optional()
     @Inject(IAM_USER_DIRECTORY_TOKEN)
     private readonly userDirectory?: IIamUserDirectory,
+    @Optional()
+    @Inject(SYSTEM_CONFIG_QUERY_TOKEN)
+    private readonly systemConfig?: ISystemConfigQuery,
   ) {}
 
   public async onModuleInit(): Promise<void> {
@@ -269,7 +277,36 @@ export class AssignmentService implements OnModuleInit {
     }
     const isLate = now > softMs;
 
-    // Validate file extension & size
+    // Validate against global system_configs (max_upload_size_mb & allowed_file_extensions)
+    if (this.systemConfig) {
+      const maxSizeRaw = await this.systemConfig.getConfigValue('max_upload_size_mb');
+      const maxSizeMb = maxSizeRaw ? Number(maxSizeRaw) : NaN;
+      if (Number.isFinite(maxSizeMb) && maxSizeMb > 0) {
+        const maxBytes = maxSizeMb * 1024 * 1024;
+        if (input.fileSizeBytes > maxBytes) {
+          throw new BadRequestException(
+            `Dung lượng tệp vượt quá giới hạn cấu hình hệ thống (${maxSizeMb} MB).`,
+          );
+        }
+      }
+
+      const allowedExtRaw = await this.systemConfig.getConfigValue('allowed_file_extensions');
+      if (allowedExtRaw && allowedExtRaw.trim()) {
+        const allowedList = allowedExtRaw
+          .split(',')
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean);
+        const dotIdx = input.fileName.lastIndexOf('.');
+        const fileExt = dotIdx >= 0 ? input.fileName.slice(dotIdx).toLowerCase() : '';
+        if (allowedList.length > 0 && (!fileExt || !allowedList.includes(fileExt))) {
+          throw new BadRequestException(
+            `Định dạng tệp '${fileExt || 'không xác định'}' không được phép theo cấu hình hệ thống (${allowedList.join(', ')}).`,
+          );
+        }
+      }
+    }
+
+    // Validate file extension & size against assignment rules
     try {
       assignment.validateFile(input.fileName, input.fileSizeBytes);
     } catch (err) {

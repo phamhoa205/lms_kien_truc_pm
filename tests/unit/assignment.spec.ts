@@ -384,4 +384,66 @@ describe('Assignment Domain & Application (Rubric, Presigned URL, SHA-256 Worker
     expect(subAfter.id).toBe('sub-demo-001');
     expect(subAfter.status).toBe(subBefore.status);
   });
+
+  it('should enforce max_upload_size_mb and allowed_file_extensions from ISystemConfigQuery', async () => {
+    const mockConfig = {
+      getConfigValue: jest.fn(async (key: string) => {
+        if (key === 'max_upload_size_mb') return '2';
+        if (key === 'allowed_file_extensions') return '.pdf';
+        return null;
+      }),
+      getConfigMap: jest.fn(async () => ({
+        max_upload_size_mb: '2',
+        allowed_file_extensions: '.pdf',
+      })),
+      getPublicConfig: jest.fn(),
+    };
+
+    const repo = new AssignmentRepository();
+    const s3 = {
+      getPresignedPutUrl: jest.fn(async (key: string) => `http://localhost:9000/unilms-files/${key}`),
+      verifyUploadedObject: jest.fn(async () => ({ sha256: 'ok', clean: true, sizeBytes: 1024 })),
+    } as unknown as S3StorageService;
+    const bus = new InMemoryEventBus();
+    const audit = new AuditLoggerService();
+    const svcWithConfig = new AssignmentService(
+      repo,
+      s3,
+      bus,
+      audit,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      mockConfig,
+    );
+
+    const assignmentId = 'aaaa1111-1111-4111-8111-111111111101';
+
+    // File > 2 MB -> rejected 400
+    await expect(
+      svcWithConfig.requestPresignedUrl(assignmentId, studentUser, {
+        fileName: 'huge.pdf',
+        contentType: 'application/pdf',
+        fileSizeBytes: 3 * 1024 * 1024,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // .zip disallowed when system_configs only allows .pdf -> rejected 400
+    await expect(
+      svcWithConfig.requestPresignedUrl(assignmentId, studentUser, {
+        fileName: 'archive.zip',
+        contentType: 'application/zip',
+        fileSizeBytes: 1024,
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Valid 1 MB .pdf -> allowed
+    const ok = await svcWithConfig.requestPresignedUrl(assignmentId, studentUser, {
+      fileName: 'valid.pdf',
+      contentType: 'application/pdf',
+      fileSizeBytes: 1024 * 1024,
+    });
+    expect(ok.presignedUrl).toContain('http://localhost:9000');
+  });
 });

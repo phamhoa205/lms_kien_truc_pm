@@ -83,10 +83,12 @@ export function AdminDashboard({
   token,
   activeSection,
   onToast,
+  onConfigsUpdated,
 }: {
   token: string;
   activeSection: 'overview' | 'security' | 'configs';
   onToast: (type: 'success' | 'error' | 'info', title: string, message?: string) => void;
+  onConfigsUpdated?: () => void;
 }) {
   const [dashboard, setDashboard] = useState<AdminDashboardData | null>(null);
   const [healthReport, setHealthReport] = useState<HealthSelfTestResponse | null>(null);
@@ -271,6 +273,7 @@ export function AdminDashboard({
           : 'Không có mục nào thay đổi.',
       );
       await loadAuditLogs();
+      onConfigsUpdated?.();
     } catch (err) {
       onToast('error', 'Lưu cấu hình thất bại', (err as Error).message);
     } finally {
@@ -306,6 +309,7 @@ export function AdminDashboard({
         onToast('info', 'Email fallback an toàn', res.data.reason ?? 'Đã bỏ qua gửi SMTP.');
       }
       await loadAuditLogs();
+      onConfigsUpdated?.();
     } catch (err) {
       onToast('error', 'Gửi email thử nghiệm thất bại', (err as Error).message);
     } finally {

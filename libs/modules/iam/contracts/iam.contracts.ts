@@ -27,3 +27,19 @@ export const IAM_USER_DIRECTORY_TOKEN = 'IAM_USER_DIRECTORY_TOKEN';
 export interface IIamUserDirectory {
   findUserSummaryById(userId: string): Promise<UserSummaryDto | null>;
 }
+
+export const SYSTEM_CONFIG_QUERY_TOKEN = 'SYSTEM_CONFIG_QUERY_TOKEN';
+
+export interface PublicSystemConfigDto {
+  googleOauthEnabled: boolean;
+  allowedEmailDomain: string;
+  googleAllowedDomains: string[];
+  mfaRequiredForPrivileged: boolean;
+  maintenanceMode: boolean;
+}
+
+export interface ISystemConfigQuery {
+  getConfigValue(configKey: string): Promise<string | null>;
+  getConfigMap(): Promise<Record<string, string>>;
+  getPublicConfig(): Promise<PublicSystemConfigDto>;
+}

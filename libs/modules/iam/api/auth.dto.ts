@@ -14,9 +14,6 @@ import { Role } from '@unilms/building-blocks/security';
 export class LoginDto {
   @ApiProperty({ example: 'gv.nguyenvana@ictu.edu.vn' })
   @IsEmail()
-  @Matches(/@ictu\.edu\.vn$/i, {
-    message: 'Email phải thuộc tên miền trường @ictu.edu.vn',
-  })
   email!: string;
 
   @ApiProperty({ example: 'Ictu@2026' })
@@ -28,12 +25,9 @@ export class LoginDto {
 export class SsoMockLoginDto {
   @ApiProperty({
     example: 'sv01@ictu.edu.vn',
-    description: 'Email @ictu.edu.vn dùng để mô phỏng Đăng nhập SSO Trường',
+    description: 'Email trường dùng để mô phỏng Đăng nhập SSO Trường',
   })
   @IsEmail()
-  @Matches(/@ictu\.edu\.vn$/i, {
-    message: 'Email SSO phải thuộc tên miền @ictu.edu.vn',
-  })
   email!: string;
 }
 

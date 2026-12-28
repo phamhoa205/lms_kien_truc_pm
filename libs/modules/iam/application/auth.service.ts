@@ -24,6 +24,8 @@ import {
   AuthTokenResponseDto,
   IAM_EVENTS,
   IIamUserDirectory,
+  ISystemConfigQuery,
+  SYSTEM_CONFIG_QUERY_TOKEN,
   UserSummaryDto,
 } from '../contracts';
 import {
@@ -63,10 +65,13 @@ export class IamAuthService implements IIamUserDirectory {
     @Optional()
     @Inject(EMAIL_ADAPTER_TOKEN)
     private readonly emailAdapter?: IEmailAdapter,
+    @Optional()
+    @Inject(SYSTEM_CONFIG_QUERY_TOKEN)
+    private readonly systemConfig?: ISystemConfigQuery,
   ) {}
 
   public async login(email: string, password: string): Promise<AuthTokenResponseDto> {
-    this.assertUniversityEmail(email);
+    await this.assertUniversityEmail(email);
 
     const user = await this.userRepo.findByEmail(email);
     if (!user || !user.isActive) {
@@ -82,7 +87,7 @@ export class IamAuthService implements IIamUserDirectory {
   }
 
   public async ssoMockLogin(email: string): Promise<AuthTokenResponseDto> {
-    this.assertUniversityEmail(email);
+    await this.assertUniversityEmail(email);
 
     const user = await this.userRepo.findByEmail(email);
     if (!user || !user.isActive) {
@@ -96,6 +101,15 @@ export class IamAuthService implements IIamUserDirectory {
     tokenInput: string | { idToken?: string; accessToken?: string },
     meta?: { ip?: string; userAgent?: string | null },
   ): Promise<AuthTokenResponseDto> {
+    const googleEnabled = (
+      (await this.systemConfig?.getConfigValue('google_oauth_enabled')) ?? 'true'
+    )
+      .trim()
+      .toLowerCase();
+    if (googleEnabled === 'false') {
+      throw new ForbiddenException('Đăng nhập Google hiện đang tạm tắt bởi Quản trị viên.');
+    }
+
     if (!this.googleAuthAdapter) {
       throw new ServiceUnavailableException('Chưa cấu hình GOOGLE_CLIENT_ID trên máy chủ.');
     }
@@ -117,8 +131,13 @@ export class IamAuthService implements IIamUserDirectory {
               'GoogleAuthAdapter chưa hỗ trợ xác thực accessToken.',
             );
           })();
+    const configuredGoogleDomains = await this.systemConfig?.getConfigValue(
+      'google_allowed_domains',
+    );
     const allowedDomains = (
-      process.env.GOOGLE_ALLOWED_DOMAINS ?? 'ictu.edu.vn'
+      configuredGoogleDomains ??
+      process.env.GOOGLE_ALLOWED_DOMAINS ??
+      'ictu.edu.vn'
     )
       .split(',')
       .map((d) => d.trim().toLowerCase())
@@ -260,6 +279,18 @@ export class IamAuthService implements IIamUserDirectory {
       throw new ForbiddenException('MFA is only available for INSTRUCTOR and ADMIN roles.');
     }
 
+    if (!enabled) {
+      const mfaRequiredGlobal =
+        ((await this.systemConfig?.getConfigValue('mfa_required_for_privileged')) ?? 'false')
+          .trim()
+          .toLowerCase() === 'true';
+      if (mfaRequiredGlobal) {
+        throw new ForbiddenException(
+          'Chính sách hệ thống đang bắt buộc xác thực MFA cho Giảng viên và Quản trị viên, không thể tắt.',
+        );
+      }
+    }
+
     user.setMfaEnabled(enabled);
     await this.userRepo.save(user);
 
@@ -325,7 +356,12 @@ export class IamAuthService implements IIamUserDirectory {
     user: UserAggregate,
     method: 'PASSWORD' | 'SSO_MOCK' | 'GOOGLE_OIDC',
   ): Promise<AuthTokenResponseDto> {
-    if (user.mfaEnabled && user.canUseMfa()) {
+    const mfaRequiredGlobal =
+      ((await this.systemConfig?.getConfigValue('mfa_required_for_privileged')) ?? 'false')
+        .trim()
+        .toLowerCase() === 'true';
+
+    if ((user.mfaEnabled || mfaRequiredGlobal) && user.canUseMfa()) {
       const challengeId = randomUUID();
       const otpCode = String(randomInt(100000, 999999));
       const challengeRecord: PendingMfaChallenge = {
@@ -407,10 +443,16 @@ export class IamAuthService implements IIamUserDirectory {
     };
   }
 
-  private assertUniversityEmail(email: string): void {
-    if (!email.trim().toLowerCase().endsWith(`@${this.allowedDomain}`)) {
-      throw new BadRequestException(
-        `Chỉ chấp nhận tài khoản email trường @${this.allowedDomain}.`,
+  private async assertUniversityEmail(email: string): Promise<void> {
+    const configuredDomain = (
+      (await this.systemConfig?.getConfigValue('allowed_email_domain')) ??
+      this.allowedDomain
+    )
+      .trim()
+      .toLowerCase();
+    if (!email.trim().toLowerCase().endsWith(`@${configuredDomain}`)) {
+      throw new ForbiddenException(
+        `Chỉ chấp nhận tài khoản email trường @${configuredDomain}.`,
       );
     }
   }

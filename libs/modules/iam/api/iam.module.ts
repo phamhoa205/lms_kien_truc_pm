@@ -1,6 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { IamAuthService, SystemConfigService } from '../application';
-import { IAM_USER_DIRECTORY_TOKEN } from '../contracts';
+import { IAM_USER_DIRECTORY_TOKEN, SYSTEM_CONFIG_QUERY_TOKEN } from '../contracts';
 import {
   GOOGLE_AUTH_ADAPTER_TOKEN,
   SYSTEM_CONFIG_REPOSITORY_TOKEN,
@@ -38,7 +38,16 @@ import { SystemConfigController } from './system-config.controller';
       provide: IAM_USER_DIRECTORY_TOKEN,
       useExisting: IamAuthService,
     },
+    {
+      provide: SYSTEM_CONFIG_QUERY_TOKEN,
+      useExisting: SystemConfigService,
+    },
   ],
-  exports: [IamAuthService, SystemConfigService, IAM_USER_DIRECTORY_TOKEN],
+  exports: [
+    IamAuthService,
+    SystemConfigService,
+    IAM_USER_DIRECTORY_TOKEN,
+    SYSTEM_CONFIG_QUERY_TOKEN,
+  ],
 })
 export class IamModule {}

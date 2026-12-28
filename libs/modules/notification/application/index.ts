@@ -13,7 +13,9 @@ import {
   IAM_EVENTS,
   IAM_USER_DIRECTORY_TOKEN,
   IIamUserDirectory,
+  ISystemConfigQuery,
   IamUserAuthenticatedPayload,
+  SYSTEM_CONFIG_QUERY_TOKEN,
 } from '@unilms/iam/contracts';
 import { ExamSubmittedEventPayload, QUIZ_EVENTS } from '@unilms/quiz/contracts';
 import { DeadlineReminderItem, NotificationDto } from '../contracts';
@@ -43,6 +45,9 @@ export class NotificationService implements OnModuleInit {
     @Optional()
     @Inject(IAM_USER_DIRECTORY_TOKEN)
     private readonly userDirectory?: IIamUserDirectory,
+    @Optional()
+    @Inject(SYSTEM_CONFIG_QUERY_TOKEN)
+    private readonly systemConfig?: ISystemConfigQuery,
   ) {}
 
   public async onModuleInit(): Promise<void> {
@@ -121,26 +126,36 @@ export class NotificationService implements OnModuleInit {
     this.scheduledDeadlines.push(item);
   }
 
-  // Cron Job: Check upcoming assignment deadlines (24h and 2h windows) every 15 minutes
+  // Cron Job: Check upcoming assignment deadlines using reminder_hours_before (default: 24,2) every 15 minutes
   @Cron('0 */15 * * * *')
   public async runDeadlineReminderJob(): Promise<{ sentCount: number }> {
     const now = Date.now();
     let sentCount = 0;
 
+    const rawReminderHours =
+      (await this.systemConfig?.getConfigValue('reminder_hours_before')) ?? '24,2';
+    const reminderWindows = rawReminderHours
+      .split(',')
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b); // ascending: e.g. [2, 24]
+    const windows = reminderWindows.length > 0 ? reminderWindows : [2, 24];
+
     for (const item of this.scheduledDeadlines) {
       const remainingHours = (new Date(item.dueAt).getTime() - now) / 3600_000;
-      let windowLabel: '24H' | '2H' | null = null;
-      if (remainingHours > 0 && remainingHours <= 2) windowLabel = '2H';
-      else if (remainingHours > 2 && remainingHours <= 24) windowLabel = '24H';
+      if (remainingHours <= 0) continue;
 
-      if (!windowLabel) continue;
+      const matchedHour = windows.find((h) => remainingHours <= h);
+      if (matchedHour === undefined) continue;
+
+      const windowLabel = `${matchedHour}H`;
 
       for (const studentId of item.studentIds) {
         const key = `${item.assignmentId}:${studentId}:${windowLabel}`;
         if (this.sentReminderKeys.has(key)) continue;
         this.sentReminderKeys.add(key);
 
-        const title = `Nhắc hạn nộp bài (${windowLabel === '2H' ? 'còn < 2 giờ' : 'còn < 24 giờ'})`;
+        const title = `Nhắc hạn nộp bài (còn < ${matchedHour} giờ)`;
         const msg = `Bài tập "${item.title}" lớp ${item.courseOfferingId} sắp hết hạn lúc ${item.dueAt}.`;
         await this.createNotification(studentId, 'DEADLINE_REMINDER', title, msg);
         await this.dispatchEmailForUser(studentId, `[UniLMS] ${title}`, msg);
@@ -177,6 +192,17 @@ export class NotificationService implements OnModuleInit {
       };
     }
 
+    const smtpEnabled = ((await this.systemConfig?.getConfigValue('smtp_enabled')) ?? 'true')
+      .trim()
+      .toLowerCase();
+    if (smtpEnabled === 'false') {
+      return {
+        sent: false,
+        skipped: true,
+        reason: 'smtp_disabled (Gửi email SMTP đang tắt trong Cấu hình hệ thống)',
+      };
+    }
+
     const now = new Date().toLocaleString('vi-VN');
     return this.emailAdapter.sendMail({
       to: toEmail.trim(),
@@ -194,18 +220,30 @@ export class NotificationService implements OnModuleInit {
     userId: string,
     subject: string,
     text: string,
-  ): Promise<void> {
-    if (!this.emailAdapter || !this.userDirectory) return;
+  ): Promise<EmailSendResult> {
+    if (!this.emailAdapter || !this.userDirectory) {
+      return { sent: false, skipped: true, reason: 'email_adapter_unavailable' };
+    }
+    const smtpEnabled = ((await this.systemConfig?.getConfigValue('smtp_enabled')) ?? 'true')
+      .trim()
+      .toLowerCase();
+    if (smtpEnabled === 'false') {
+      return { sent: false, skipped: true, reason: 'smtp_disabled' };
+    }
+
     try {
       const user = await this.userDirectory.findUserSummaryById(userId);
-      if (!user?.email) return;
-      await this.emailAdapter.sendMail({
+      if (!user?.email) {
+        return { sent: false, skipped: true, reason: 'recipient_email_missing' };
+      }
+      return await this.emailAdapter.sendMail({
         to: user.email,
         subject,
         text,
       });
     } catch (err) {
       this.logger.warn(`Email dispatch skipped for user=${userId}: ${(err as Error).message}`);
+      return { sent: false, skipped: false, reason: (err as Error).message };
     }
   }
 

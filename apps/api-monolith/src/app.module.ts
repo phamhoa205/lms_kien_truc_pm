@@ -20,6 +20,7 @@ import { NotificationModule } from '@unilms/notification/api';
 import { QuizModule } from '@unilms/quiz/api';
 import { AdminDashboardController } from './admin-dashboard.controller';
 import { HealthController } from './health.controller';
+import { MaintenanceGuard } from './maintenance.guard';
 import { MetricsController } from './metrics.controller';
 
 @Module({
@@ -55,6 +56,10 @@ import { MetricsController } from './metrics.controller';
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: MaintenanceGuard,
     },
     {
       provide: APP_INTERCEPTOR,

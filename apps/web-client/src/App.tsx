@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Layout, NavItem } from './components/Layout';
 import { ToastContainer, ToastItem } from './components/Toast';
 import { apiFetch } from './lib/api';
@@ -48,6 +48,25 @@ export default function App() {
   const [selectedCourse, setSelectedCourse] = useState<CourseOffering | null>(null);
   const [testMode, setTestMode] = useState<boolean>(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
+  const [mfaRequiredForPrivileged, setMfaRequiredForPrivileged] = useState<boolean>(false);
+
+  const refreshPublicConfig = useCallback(async () => {
+    try {
+      const res = await apiFetch<{
+        maintenanceMode: boolean;
+        mfaRequiredForPrivileged: boolean;
+      }>('/api/v1/iam/auth/public-config');
+      setMaintenanceMode(Boolean(res.data?.maintenanceMode));
+      setMfaRequiredForPrivileged(Boolean(res.data?.mfaRequiredForPrivileged));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPublicConfig();
+  }, [refreshPublicConfig, token]);
 
   const pushToast = useCallback(
     (type: ToastItem['type'], title: string, message?: string) => {
@@ -141,6 +160,8 @@ export default function App() {
         testMode={testMode}
         onToggleTestMode={() => setTestMode((v) => !v)}
         onToggleMfa={handleToggleMfa}
+        maintenanceMode={maintenanceMode}
+        mfaRequiredForPrivileged={mfaRequiredForPrivileged}
         onLogout={handleLogout}
       >
         <Suspense fallback={<PageLoadingFallback />}>
@@ -155,6 +176,7 @@ export default function App() {
                     : 'overview'
               }
               onToast={pushToast}
+              onConfigsUpdated={() => void refreshPublicConfig()}
             />
           )}
 

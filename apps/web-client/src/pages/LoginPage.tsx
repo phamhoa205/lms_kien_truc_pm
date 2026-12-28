@@ -7,6 +7,14 @@ const GOOGLE_CLIENT_ID = (
   (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? ''
 ).trim();
 
+interface PublicSystemConfig {
+  googleOauthEnabled: boolean;
+  allowedEmailDomain: string;
+  googleAllowedDomains: string[];
+  mfaRequiredForPrivileged: boolean;
+  maintenanceMode: boolean;
+}
+
 function GoogleLogoSvg() {
   return (
     <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -55,7 +63,30 @@ export function LoginPage({
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string | null>(null);
+  const [publicConfig, setPublicConfig] = useState<PublicSystemConfig>({
+    googleOauthEnabled: true,
+    allowedEmailDomain: 'ictu.edu.vn',
+    googleAllowedDomains: ['ictu.edu.vn'],
+    mfaRequiredForPrivileged: false,
+    maintenanceMode: false,
+  });
   const handledOAuthHashRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<PublicSystemConfig>('/api/v1/iam/auth/public-config')
+      .then((res) => {
+        if (active && res.data) {
+          setPublicConfig(res.data);
+        }
+      })
+      .catch(() => {
+        // keep safe defaults if backend is offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleAuthResponse = useCallback(
     (data: AuthResponse) => {
@@ -157,8 +188,9 @@ export function LoginPage({
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     let valid = true;
-    if (!email.trim().toLowerCase().endsWith('@ictu.edu.vn')) {
-      setEmailError('Email phải thuộc tên miền nhà trường (@ictu.edu.vn).');
+    const expectedDomain = publicConfig.allowedEmailDomain || 'ictu.edu.vn';
+    if (!email.trim().toLowerCase().endsWith(`@${expectedDomain}`)) {
+      setEmailError(`Email phải thuộc tên miền nhà trường (@${expectedDomain}).`);
       valid = false;
     } else {
       setEmailError(null);
@@ -240,6 +272,11 @@ export function LoginPage({
         </div>
 
         <div className="rounded-lg border border-[#E2E8F0] bg-white p-6 shadow-sm">
+          {publicConfig.maintenanceMode && (
+            <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <strong>Hệ thống đang bảo trì:</strong> Tạm dừng các thao tác ghi đối với người dùng không phải Quản trị viên.
+            </div>
+          )}
           {mfaChallengeId ? (
             <form onSubmit={handleVerifyMfa} className="space-y-4">
               <div className="flex items-start gap-2.5 rounded-md border border-[#1E62B5]/30 bg-[#EFF6FF] p-3 text-xs text-slate-800">
@@ -298,7 +335,7 @@ export function LoginPage({
               <form onSubmit={handlePasswordSubmit} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">
-                    Email nhà trường (@ictu.edu.vn)
+                    Email nhà trường (@{publicConfig.allowedEmailDomain || 'ictu.edu.vn'})
                   </label>
                   <input
                     type="email"
@@ -348,7 +385,21 @@ export function LoginPage({
               </div>
 
               <div className="mb-3 space-y-2">
-                {GOOGLE_CLIENT_ID ? (
+                {!publicConfig.googleOauthEnabled ? (
+                  <div className="rounded-lg border border-dashed border-slate-200 bg-[#F8FAFC] px-3 py-2 text-center">
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white py-2 text-sm font-semibold text-slate-400"
+                    >
+                      <GoogleLogoSvg />
+                      <span>Google</span>
+                    </button>
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      Đăng nhập Google hiện đang tạm tắt bởi Quản trị viên.
+                    </p>
+                  </div>
+                ) : GOOGLE_CLIENT_ID ? (
                   <>
                     <button
                       type="button"

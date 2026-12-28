@@ -30,6 +30,8 @@ export function Layout({
   testMode,
   onToggleTestMode,
   onToggleMfa,
+  maintenanceMode = false,
+  mfaRequiredForPrivileged = false,
   onLogout,
   children,
 }: {
@@ -41,6 +43,8 @@ export function Layout({
   testMode: boolean;
   onToggleTestMode: () => void;
   onToggleMfa?: (enabled: boolean) => Promise<void> | void;
+  maintenanceMode?: boolean;
+  mfaRequiredForPrivileged?: boolean;
   onLogout: () => void;
   children: React.ReactNode;
 }) {
@@ -112,31 +116,41 @@ export function Layout({
             {roleLabel} · {user.studentOrStaffCode}
           </div>
           {(user.globalRole === 'INSTRUCTOR' || user.globalRole === 'ADMIN') && onToggleMfa && (
-            <button
-              type="button"
-              disabled={togglingMfa}
-              onClick={async () => {
-                setTogglingMfa(true);
-                try {
-                  await onToggleMfa(!user.mfaEnabled);
-                } finally {
-                  setTogglingMfa(false);
-                }
-              }}
-              className={`mt-2 flex w-full items-center justify-between rounded border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
-                user.mfaEnabled
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                  : 'border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <span className="inline-flex items-center gap-1">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                MFA: {user.mfaEnabled ? 'Đang bật' : 'Đang tắt'}
-              </span>
-              <span className="text-[10px] underline">
-                {togglingMfa ? '...' : user.mfaEnabled ? 'Tắt' : 'Bật'}
-              </span>
-            </button>
+            <div className="mt-2 space-y-1">
+              <button
+                type="button"
+                disabled={togglingMfa || (mfaRequiredForPrivileged && user.mfaEnabled)}
+                onClick={async () => {
+                  if (mfaRequiredForPrivileged) return;
+                  setTogglingMfa(true);
+                  try {
+                    await onToggleMfa(!user.mfaEnabled);
+                  } finally {
+                    setTogglingMfa(false);
+                  }
+                }}
+                className={`flex w-full items-center justify-between rounded border px-2 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-75 ${
+                  user.mfaEnabled || mfaRequiredForPrivileged
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : 'border-[#E2E8F0] bg-white text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  MFA: {mfaRequiredForPrivileged ? 'Bắt buộc' : user.mfaEnabled ? 'Đang bật' : 'Đang tắt'}
+                </span>
+                {!mfaRequiredForPrivileged && (
+                  <span className="text-[10px] underline">
+                    {togglingMfa ? '...' : user.mfaEnabled ? 'Tắt' : 'Bật'}
+                  </span>
+                )}
+              </button>
+              {mfaRequiredForPrivileged && (
+                <div className="text-[10px] text-emerald-700">
+                  (Bắt buộc theo cấu hình hệ thống)
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -212,6 +226,11 @@ export function Layout({
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
+        {maintenanceMode && (
+          <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900">
+            <strong>Chế độ bảo trì đang bật:</strong> Hệ thống tạm dừng thao tác ghi (chỉ Quản trị viên được phép chỉnh sửa).
+          </div>
+        )}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#E2E8F0] bg-white px-4 lg:px-6">
           <div className="flex items-center gap-3">
             <button

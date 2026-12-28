@@ -19,7 +19,7 @@ import {
   Roles,
   ScopedRbacGuard,
 } from '@unilms/building-blocks/security';
-import { IamAuthService } from '../application';
+import { IamAuthService, SystemConfigService } from '../application';
 import {
   AssignScopedRoleDto,
   GoogleLoginDto,
@@ -32,7 +32,18 @@ import {
 @ApiTags('IAM & Security')
 @Controller('api/v1/iam')
 export class IamController {
-  constructor(private readonly authService: IamAuthService) {}
+  constructor(
+    private readonly authService: IamAuthService,
+    private readonly systemConfigService: SystemConfigService,
+  ) {}
+
+  @Get('auth/public-config')
+  @ApiOperation({
+    summary: 'Cấu hình công khai không nhạy cảm cho màn hình Đăng nhập & Banner bảo trì',
+  })
+  public getPublicConfig() {
+    return this.systemConfigService.getPublicConfig();
+  }
 
   @Post('auth/login')
   @Throttle({ default: { limit: 100, ttl: 60000 } })
