@@ -26,7 +26,7 @@ import {
   CourseSectionComposite,
   LessonLeaf,
 } from '../domain';
-import { CourseRepository } from '../infrastructure';
+import { CourseRepository, LessonChunkRepository } from '../infrastructure';
 
 const COURSE_CACHE_TTL_SECONDS = 300; // 5 minutes
 
@@ -41,6 +41,8 @@ export class CourseService {
     private readonly metrics?: MetricsService,
     @Optional()
     private readonly s3Storage?: S3StorageService,
+    @Optional()
+    private readonly chunkRepo?: LessonChunkRepository,
   ) {}
 
   // --- Semesters CRUD ---
@@ -250,6 +252,10 @@ export class CourseService {
       throw new NotFoundException(`Section '${sectionId}' not found in course '${courseOfferingId}'.`);
     }
     const deleted = this.repo.deleteSection(sectionId);
+    for (const child of existing.getLessons()) {
+      await this.chunkRepo?.deleteByModuleId(child.id);
+      await this.cache.delByPrefix(`ai:chunks:${child.id}`);
+    }
     await this.cache.delByPrefix(`course:tree:${courseOfferingId}`);
     return { deleted };
   }
@@ -274,6 +280,8 @@ export class CourseService {
       resourceType: patch.resourceType,
       resourceUrl: patch.resourceUrl?.trim(),
     })!;
+    await this.chunkRepo?.deleteByModuleId(lessonId);
+    await this.cache.delByPrefix(`ai:chunks:${lessonId}`);
     await this.cache.delByPrefix(`course:tree:${courseOfferingId}`);
     return updated.toDto();
   }
@@ -293,6 +301,8 @@ export class CourseService {
       throw new NotFoundException(`Lesson '${lessonId}' does not belong to course '${courseOfferingId}'.`);
     }
     const deleted = this.repo.deleteLesson(lessonId);
+    await this.chunkRepo?.deleteByModuleId(lessonId);
+    await this.cache.delByPrefix(`ai:chunks:${lessonId}`);
     await this.cache.delByPrefix(`course:tree:${courseOfferingId}`);
     return { deleted };
   }
@@ -472,3 +482,5 @@ export class CourseService {
     };
   }
 }
+
+export * from './lesson-rag.service';

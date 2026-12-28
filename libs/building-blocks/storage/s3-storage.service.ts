@@ -154,6 +154,24 @@ export class S3StorageService implements OnModuleInit {
     }
   }
 
+  public async getObjectBuffer(objectKey: string): Promise<Buffer> {
+    const response = await this.client.send(
+      new GetObjectCommand({
+        Bucket: this.cfg.bucket,
+        Key: objectKey,
+      }),
+    );
+    const body = response.Body as Readable | undefined;
+    if (!body) {
+      throw new Error(`S3 object '${objectKey}' has empty body.`);
+    }
+    const parts: Buffer[] = [];
+    for await (const chunk of body) {
+      parts.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+    }
+    return Buffer.concat(parts);
+  }
+
   public async verifyUploadedObject(objectKey: string): Promise<{
     sha256: string;
     sizeBytes: number;

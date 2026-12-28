@@ -246,3 +246,57 @@ export async function updateAssignmentApi<T = any>(
     body: payload,
   });
 }
+
+export interface LessonAiCitation {
+  sourceLabel: string;
+  snippet: string;
+  score: number;
+}
+
+export interface LessonAiAskResponse {
+  answer: string;
+  citations: LessonAiCitation[];
+  provider: string;
+  model: string;
+  fallbackUsed: boolean;
+  indexedChunks: number;
+  durationMs: number;
+}
+
+export interface LessonAiStatusResponse {
+  indexed: boolean;
+  chunkCount: number;
+  fileType: string;
+  aiEnabled: boolean;
+  provider: string;
+}
+
+export async function askLessonAi(
+  courseOfferingId: string,
+  moduleId: string,
+  question: string,
+  token: string,
+): Promise<ApiResult<LessonAiAskResponse>> {
+  return apiFetch<LessonAiAskResponse>(
+    `/api/courses/${encodeURIComponent(courseOfferingId)}/modules/${encodeURIComponent(moduleId)}/ai-ask`,
+    {
+      method: 'POST',
+      token,
+      body: { question },
+    },
+  );
+}
+
+export async function getLessonAiStatus(
+  courseOfferingId: string,
+  moduleId: string,
+  token: string,
+): Promise<ApiResult<LessonAiStatusResponse>> {
+  return apiFetch<LessonAiStatusResponse>(
+    `/api/courses/${encodeURIComponent(courseOfferingId)}/modules/${encodeURIComponent(moduleId)}/ai-status`,
+    {
+      method: 'GET',
+      token,
+    },
+  );
+}

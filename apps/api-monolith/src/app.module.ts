@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AiModule } from '@unilms/building-blocks/ai';
 import { CacheModule } from '@unilms/building-blocks/cache';
 import { DatabaseModule } from '@unilms/building-blocks/database';
 import { EventBusModule } from '@unilms/building-blocks/event-bus';
@@ -40,6 +41,7 @@ import { MetricsController } from './metrics.controller';
     ]),
     DatabaseModule,
     CacheModule,
+    AiModule,
     EventBusModule,
     ObservabilityModule,
     SecurityModule,

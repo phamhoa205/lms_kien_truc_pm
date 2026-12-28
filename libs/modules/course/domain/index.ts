@@ -5,6 +5,8 @@ import {
   LessonResourceType,
 } from '../contracts';
 
+export * from './rag-retrieval';
+
 // ============================================================================
 // Composite Pattern: CourseTreeComponent -> CourseSectionComposite & LessonLeaf
 // ============================================================================

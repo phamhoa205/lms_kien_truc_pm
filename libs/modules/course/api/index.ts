@@ -20,6 +20,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Length,
   Min,
 } from 'class-validator';
 import {
@@ -30,8 +31,12 @@ import {
   ScopedRbacGuard,
 } from '@unilms/building-blocks/security';
 import { LessonResourceType } from '../contracts';
-import { CourseService } from '../application';
-import { CourseRepository } from '../infrastructure';
+import { CourseService, LessonRagService } from '../application';
+import {
+  CourseRepository,
+  LessonChunkRepository,
+  LessonTextExtractor,
+} from '../infrastructure';
 
 export class UpsertSemesterDto {
   @ApiProperty({ example: 'HK1-2026' })
@@ -174,10 +179,21 @@ export class UpdateLessonDto {
   resourceUrl?: string;
 }
 
+export class AskLessonAiDto {
+  @ApiProperty({ example: 'Tóm tắt nội dung chính của bài giảng này?' })
+  @IsString()
+  @IsNotEmpty({ message: 'Câu hỏi không được để trống.' })
+  @Length(3, 500, { message: 'Câu hỏi phải từ 3 đến 500 ký tự.' })
+  question!: string;
+}
+
 @ApiTags('Courses & Semesters')
 @Controller('api/courses')
 export class CourseController {
-  constructor(private readonly service: CourseService) {}
+  constructor(
+    private readonly service: CourseService,
+    private readonly lessonRag: LessonRagService,
+  ) {}
 
   @Get('semesters')
   @UseGuards(JwtAuthGuard)
@@ -380,11 +396,65 @@ export class CourseController {
   ) {
     return this.service.getProgress(req.user.sub, courseOfferingId);
   }
+
+  @Post(':courseOfferingId/modules/:moduleId/ai-ask')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Trợ lý hỏi đáp học liệu (AI Tutor / RAG mini) theo bài giảng' })
+  public askLessonAi(
+    @Param('courseOfferingId') courseOfferingId: string,
+    @Param('moduleId') moduleId: string,
+    @Body() dto: AskLessonAiDto,
+    @Req()
+    req: {
+      user: JwtUserPayload;
+      ip?: string;
+      headers?: Record<string, string | string[] | undefined>;
+    },
+  ) {
+    const corrHeader = req.headers?.['x-correlation-id'];
+    const correlationId = Array.isArray(corrHeader) ? corrHeader[0] : corrHeader;
+    const uaHeader = req.headers?.['user-agent'];
+    const userAgent = Array.isArray(uaHeader) ? uaHeader[0] : uaHeader;
+    return this.lessonRag.askLessonQuestion(courseOfferingId, moduleId, dto.question, req.user, {
+      ip: req.ip,
+      userAgent,
+      correlationId,
+    });
+  }
+
+  @Get(':courseOfferingId/modules/:moduleId/ai-status')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Kiểm tra trạng thái lập chỉ mục RAG của bài giảng' })
+  public getLessonAiStatus(
+    @Param('courseOfferingId') courseOfferingId: string,
+    @Param('moduleId') moduleId: string,
+    @Req()
+    req: {
+      user: JwtUserPayload;
+      ip?: string;
+      headers?: Record<string, string | string[] | undefined>;
+    },
+  ) {
+    const uaHeader = req.headers?.['user-agent'];
+    const userAgent = Array.isArray(uaHeader) ? uaHeader[0] : uaHeader;
+    return this.lessonRag.getLessonAiStatus(courseOfferingId, moduleId, req.user, {
+      ip: req.ip,
+      userAgent,
+    });
+  }
 }
 
 @Module({
   controllers: [CourseController],
-  providers: [CourseRepository, CourseService],
-  exports: [CourseService],
+  providers: [
+    CourseRepository,
+    LessonTextExtractor,
+    LessonChunkRepository,
+    LessonRagService,
+    CourseService,
+  ],
+  exports: [CourseService, LessonRagService],
 })
 export class CourseModule {}

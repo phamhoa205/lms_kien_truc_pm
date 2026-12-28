@@ -7,6 +7,8 @@ export interface MetricsSnapshot {
   cacheMissesTotal: number;
   submissionsVerifiedTotal: number;
   idorBlockedTotal: number;
+  aiRequestsTotal: number;
+  aiFallbackTotal: number;
 }
 
 @Injectable()
@@ -17,6 +19,8 @@ export class MetricsService {
   private cacheMissesTotal = 0;
   private submissionsVerifiedTotal = 0;
   private idorBlockedTotal = 0;
+  private aiRequestsTotal = 0;
+  private aiFallbackTotal = 0;
 
   public incHttpRequest(statusCode: number): void {
     this.httpRequestsTotal += 1;
@@ -41,6 +45,13 @@ export class MetricsService {
     this.idorBlockedTotal += 1;
   }
 
+  public incAiRequest(fallbackUsed = false): void {
+    this.aiRequestsTotal += 1;
+    if (fallbackUsed) {
+      this.aiFallbackTotal += 1;
+    }
+  }
+
   public getSnapshot(): MetricsSnapshot {
     return {
       httpRequestsTotal: this.httpRequestsTotal,
@@ -49,6 +60,8 @@ export class MetricsService {
       cacheMissesTotal: this.cacheMissesTotal,
       submissionsVerifiedTotal: this.submissionsVerifiedTotal,
       idorBlockedTotal: this.idorBlockedTotal,
+      aiRequestsTotal: this.aiRequestsTotal,
+      aiFallbackTotal: this.aiFallbackTotal,
     };
   }
 
@@ -77,6 +90,14 @@ export class MetricsService {
       '# HELP unilms_idor_blocked_total Total Anti-IDOR grade tampering attempts blocked (HTTP 403)',
       '# TYPE unilms_idor_blocked_total counter',
       `unilms_idor_blocked_total ${this.idorBlockedTotal}`,
+      '',
+      '# HELP unilms_ai_requests_total Total AI Tutor RAG requests handled',
+      '# TYPE unilms_ai_requests_total counter',
+      `unilms_ai_requests_total ${this.aiRequestsTotal}`,
+      '',
+      '# HELP unilms_ai_fallback_total Total AI Tutor requests served by local extractive fallback',
+      '# TYPE unilms_ai_fallback_total counter',
+      `unilms_ai_fallback_total ${this.aiFallbackTotal}`,
       '',
     ].join('\n');
   }

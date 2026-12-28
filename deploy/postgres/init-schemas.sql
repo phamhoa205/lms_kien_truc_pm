@@ -230,6 +230,21 @@ CREATE TABLE IF NOT EXISTS course_schema.learning_progress (
   UNIQUE (student_id, course_offering_id)
 );
 
+CREATE TABLE IF NOT EXISTS course_schema.learning_module_chunks (
+  chunk_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  module_id VARCHAR(128) NOT NULL,
+  offering_id VARCHAR(64) NOT NULL,
+  source_label VARCHAR(64) NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  normalized_text TEXT NOT NULL,
+  content_hash VARCHAR(64) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_learning_module_chunks_module
+  ON course_schema.learning_module_chunks (module_id, chunk_index);
+
 -- 3. assignment_schema additions (deadlines, rubric_json, sha256_hash, idempotency_key, gradebook_entries)
 ALTER TABLE assignment_schema.assignments ADD COLUMN IF NOT EXISTS soft_deadline TIMESTAMPTZ;
 ALTER TABLE assignment_schema.assignments ADD COLUMN IF NOT EXISTS hard_deadline TIMESTAMPTZ;

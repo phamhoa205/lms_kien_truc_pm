@@ -495,3 +495,6 @@ export class CourseRepository implements OnModuleInit {
     }
   }
 }
+
+export * from './lesson-text-extractor';
+export * from './lesson-chunk.repository';
