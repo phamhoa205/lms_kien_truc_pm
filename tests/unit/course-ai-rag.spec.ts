@@ -150,6 +150,49 @@ describe('Course AI Tutor / RAG mini', () => {
       expect(res.fallbackUsed).toBe(true);
       expect(res.answer).toContain('[Trang 4]');
     });
+
+    it('GeminiAiAdapter skips thought=true parts and joins valid non-thought text parts', async () => {
+      process.env.AI_PROVIDER = 'gemini';
+      process.env.AI_API_KEY = 'fake-test-key';
+      process.env.AI_MODEL = 'gemini-4-hydrogen';
+
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  { text: 'Suy nghĩ nội bộ không được trả về...', thought: true },
+                  { text: 'Bounded Context xác định ranh giới nghiệp vụ [Trang 4].' },
+                  { text: 'Mỗi phân hệ sở hữu schema riêng [Trang 5].' },
+                ],
+              },
+            },
+          ],
+        }),
+      }) as any;
+
+      try {
+        const adapter = new GeminiAiAdapter(new ExtractiveFallbackAdapter());
+        const res = await adapter.generateAnswer({
+          question: 'Bounded Context là gì?',
+          lessonTitle: 'Bài 2: DDD',
+          chunks: [{ sourceLabel: 'Trang 4', snippet: 'Bounded Context xác định ranh giới nghiệp vụ.' }],
+        });
+
+        expect(res.fallbackUsed).toBe(false);
+        expect(res.provider).toBe('gemini');
+        expect(res.answer).not.toContain('Suy nghĩ nội bộ');
+        expect(res.answer).toContain('[Trang 4]');
+        expect(res.answer).toContain('[Trang 5]');
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
   });
 
   describe('LessonRagService security, privacy & validation', () => {

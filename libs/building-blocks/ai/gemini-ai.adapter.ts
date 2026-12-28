@@ -9,12 +9,12 @@ import {
 import { ExtractiveFallbackAdapter } from './extractive-fallback.adapter';
 
 const SYSTEM_PROMPT = [
-  'Bạn là Trợ lý học tập (AI Tutor) của hệ thống quản lý học tập đại học UniLMS.',
+  'Bạn là Trợ lý học tập (AI Tutor) của hệ thống UniLMS.',
   'Quy tắc bắt buộc:',
-  '1. CHỈ trả lời dựa trên các đoạn học liệu được cung cấp bên dưới. Không bịa đặt thông tin ngoài tài liệu.',
-  '2. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng, dễ hiểu cho sinh viên đại học.',
-  '3. Luôn trích dẫn đúng nhãn nguồn như [Trang X], [Slide Y] hoặc [Đoạn Z] ngay trong câu trả lời.',
-  '4. Nếu các đoạn học liệu không đề cập đến câu hỏi, hãy nói rõ: "Tài liệu bài học hiện tại chưa nêu nội dung này."',
+  '1. CHỈ trả lời dựa trên các đoạn học liệu được cung cấp. Không bịa đặt thông tin ngoài tài liệu.',
+  '2. Trả lời thẳng vào trọng tâm bằng tiếng Việt ngắn gọn (2–4 câu hoặc 3–5 gạch đầu dòng ngắn), không mở bài dài dòng.',
+  '3. Luôn gắn nhãn nguồn [Trang X], [Slide Y] hoặc [Đoạn Z] cho thông tin trích dẫn.',
+  '4. Nếu học liệu không có thông tin, chỉ trả lời đúng 1 câu: "Tài liệu bài học hiện tại chưa đề cập nội dung này."',
 ].join('\n');
 
 @Injectable()
@@ -94,26 +94,44 @@ export class GeminiAiAdapter implements IAiProviderAdapter {
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const res = await fetch(url, {
+          const buildRequestBody = (includeThinkingConfig: boolean) => ({
+            systemInstruction: {
+              parts: [{ text: SYSTEM_PROMPT }],
+            },
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: userPrompt }],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: 2048,
+              ...(includeThinkingConfig ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            },
+          });
+
+          let res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: controller.signal,
-            body: JSON.stringify({
-              systemInstruction: {
-                parts: [{ text: SYSTEM_PROMPT }],
-              },
-              contents: [
-                {
-                  role: 'user',
-                  parts: [{ text: userPrompt }],
-                },
-              ],
-              generationConfig: {
-                temperature: 0.2,
-                maxOutputTokens: 768,
-              },
-            }),
+            body: JSON.stringify(buildRequestBody(true)),
           });
+
+          // Some non-thinking Gemini models reject thinkingConfig with HTTP 400 -> retry once without it
+          if (res.status === 400) {
+            const errBody = await res.text().catch(() => '');
+            if (errBody.toLowerCase().includes('thinking')) {
+              res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
+                body: JSON.stringify(buildRequestBody(false)),
+              });
+            } else {
+              throw new Error(`Gemini API HTTP 400: ${errBody.slice(0, 200)}`);
+            }
+          }
 
           if (!res.ok) {
             throw new Error(`Gemini API HTTP ${res.status}`);
@@ -121,16 +139,39 @@ export class GeminiAiAdapter implements IAiProviderAdapter {
 
           const data = (await res.json()) as {
             candidates?: Array<{
-              content?: { parts?: Array<{ text?: string }> };
+              finishReason?: string;
+              content?: {
+                role?: string;
+                parts?: Array<{ text?: string; thought?: boolean }>;
+              };
             }>;
+            promptFeedback?: Record<string, unknown>;
           };
 
-          const text = data.candidates?.[0]?.content?.parts
-            ?.map((p) => p.text ?? '')
-            .join('')
+          const firstCandidate = data.candidates?.[0];
+          const parts = firstCandidate?.content?.parts ?? [];
+          const text = parts
+            .filter(
+              (p) => p.thought !== true && typeof p.text === 'string' && p.text.trim().length > 0,
+            )
+            .map((p) => p.text!.trim())
+            .join('\n')
             .trim();
 
           if (!text) {
+            this.logger.warn(
+              JSON.stringify({
+                event: 'GEMINI_EMPTY_RESPONSE_DEBUG',
+                model,
+                finishReason: firstCandidate?.finishReason ?? null,
+                partsSummary: parts.map((p) => ({
+                  thought: Boolean(p.thought),
+                  hasText: typeof p.text === 'string' && p.text.length > 0,
+                  textLen: p.text?.length ?? 0,
+                })),
+                promptFeedback: data.promptFeedback ?? null,
+              }),
+            );
             throw new Error('Gemini API returned empty answer.');
           }
           return text;
